@@ -113,3 +113,16 @@ html[data-theme="lite"] .cpmsg.wait { animation: none; }
 .pcard { cursor: pointer; }
 .pcard:active { transform: scale(.985); }
 .cpsel.cptit { padding: 0 2px; border: 0; background: transparent; }
+
+/* Tombol Pecah tahap (panel halaman chat): redup dan mati sampai ada tahap gagal; lalu berdenyut seperti detak jantung, warna tema */
+.splitbeat { color: var(--text, #fff); background: rgba(var(--cyan-rgb), .06); border: 1px solid rgba(var(--cyan-rgb), .3); opacity: .4; }
+.splitbeat.on { opacity: 1; background: rgba(var(--cyan-rgb), .14); border-color: rgba(var(--cyan-rgb), .85); box-shadow: 0 0 10px rgba(var(--cyan-rgb), .45); animation: heartbeat 1.3s ease-in-out infinite; }
+.splitbeat:active:not(:disabled) { transform: scale(.97); }
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 6px rgba(var(--cyan-rgb), .35); }
+  14% { transform: scale(1.035); box-shadow: 0 0 18px rgba(var(--cyan-rgb), .8); }
+  28% { transform: scale(1); box-shadow: 0 0 8px rgba(var(--cyan-rgb), .4); }
+  42% { transform: scale(1.025); box-shadow: 0 0 14px rgba(var(--cyan-rgb), .7); }
+  70% { transform: scale(1); box-shadow: 0 0 6px rgba(var(--cyan-rgb), .35); }
+}
+@media (prefers-reduced-motion: reduce) { .splitbeat.on { animation: none; } }
