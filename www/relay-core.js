@@ -461,7 +461,7 @@
   // ---------- Pasang skill ke akun ----------
   // "shirovideo-v2.4.skill" -> "shirovideo" (nama skill = nama file tanpa akhiran versi dan ekstensi)
   function skillNameFromFile(name) {
-    const n = String(name || '').split('/').pop().replace(/\.(skill|zip)$/i, '').replace(/[-_ ]?v?\d+(\.\d+)*$/i, '');
+    const n = String(name || '').split('/').pop().replace(/\.(skill|zip|md)$/i, '').replace(/[-_ ]?v?\d+(\.\d+)*$/i, '');
     return n.toLowerCase();
   }
   // Hasil G.bait mode "skill" -> { kind: ok|has|loggedout|busy|fail, label, detail, retryUrl }
