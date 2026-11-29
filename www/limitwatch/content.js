@@ -526,7 +526,7 @@
   const bytesToB64 = (u) => { let o = ''; for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(o); };
 
   // Ambil file lampiran dari aplikasi (potongan base64) lalu pasang ke input file chat. Hasil: '' = berhasil, selain itu kode kegagalan.
-  async function attachUploads(list) {
+  async function readUploadFiles(list) {
     phase('unggah:baca');
     const files = [];
     for (let i = 0; i < list.length; i++) {
@@ -540,8 +540,16 @@
         off += u.length;
         if (r.eof || u.length === 0) break;
       }
-      files.push(new File(chunks, list[i].name || ('file' + i + '.zip'), { type: 'application/zip' }));
+      const fnm = list[i].name || ('file' + i + '.zip');
+      const MIME = { zip: 'application/zip', skill: 'application/zip', txt: 'text/plain', md: 'text/markdown', srt: 'application/x-subrip', mp3: 'audio/mpeg', wav: 'audio/wav', glb: 'model/gltf-binary', fbx: 'application/octet-stream', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+      const ext = ((/\.([A-Za-z0-9]+)$/.exec(fnm) || [])[1] || '').toLowerCase();
+      files.push(new File(chunks, fnm, { type: MIME[ext] || 'application/octet-stream' }));
     }
+    return files;
+  }
+  async function attachUploads(list) {
+    const files = await readUploadFiles(list);
+    if (typeof files === 'string') return files;
     phase('unggah:pasang');
     const dt = new DataTransfer();
     for (const f of files) dt.items.add(f);
@@ -610,6 +618,7 @@
     if (!m) return { got: 0, cards: 'bukan halaman chat' };
     const conv = m[1];
     const want = String(expect || '').toLowerCase();
+    const shiro = want === 'shiro';   // mode shirovideo: ambil keluaran skill (CHECKPOINT_*.zip, LANJUT_DI_AKUN_LAIN_*.txt, <slug>.zip, KEBUTUHAN_ASET_*.txt)
     let orgs = [];
     try {
       const r = await apiGet('/api/organizations', { credentials: 'include', headers: { accept: 'application/json' } });
@@ -631,13 +640,18 @@
       if (raw) { orgs.splice(0, orgs.length, org); break; }
     }
     note('json=' + raw.length);
-    const addPath = (p) => { p = String(p).replace(/\\\//g, '/').replace(/[\\"'\s,;)]+$/, ''); if (/\.zip$/i.test(p) && !paths.includes(p)) paths.push(p); };
+    const SHIRO_TXT = /(LANJUT_DI_AKUN_LAIN_|KEBUTUHAN_ASET_)[^/]*\.txt$/i;
+    const addPath = (p) => {
+      p = String(p).replace(/\\\//g, '/').replace(/[\\"'\s,;)]+$/, '');
+      const okp = shiro ? (/^\/mnt\/user-data\/outputs\//.test(p) && (/\.zip$/i.test(p) || SHIRO_TXT.test(p))) : /\.zip$/i.test(p);   // shiro: hanya folder outputs (bukan uploads: lampiran kita sendiri)
+      if (okp && !paths.includes(p)) paths.push(p);
+    };
     for (const mm of raw.matchAll(/\/mnt\/user-data\/outputs\/[^"\\\s,;)]+/g)) addPath(mm[0]);
-    if (want && !paths.some((p) => p.toLowerCase().endsWith(want))) paths.push('/mnt/user-data/outputs/' + expect);
+    if (!shiro && want && !paths.some((p) => p.toLowerCase().endsWith(want))) paths.push('/mnt/user-data/outputs/' + expect);
     try {
       walkJson(JSON.parse(raw || 'null'), (o) => {
         const nm = String(o.file_name || o.name || '');
-        if (o.file_uuid && /\.zip$/i.test(nm) && !uuids.includes(o.file_uuid)) uuids.push(o.file_uuid);
+        if (!shiro && o.file_uuid && /\.zip$/i.test(nm) && !uuids.includes(o.file_uuid)) uuids.push(o.file_uuid);
         if (typeof o.path === 'string') addPath(o.path);
       }, 0);
     } catch (_) {}
@@ -645,7 +659,7 @@
     // Urutan = yang PALING BARU dulu. Posisi kemunculan terakhir di JSON percakapan (yang dibuat/disebut belakangan ada di bagian akhir) jadi penentu.
     // Nama yang diminta (expect) tetap didahulukan; kalau tidak ada, zip terbaru dipakai sebagai cadangan.
     const lastPos = (x) => raw.lastIndexOf(x);
-    const wantBase = want.replace(/\.zip$/i, '');
+    const wantBase = shiro ? '' : want.replace(/\.zip$/i, '');
     const isWant = (x) => !!wantBase && x.toLowerCase().includes(wantBase);
     paths.sort((a, b) => (isWant(b) ? 1 : 0) - (isWant(a) ? 1 : 0) || lastPos(b) - lastPos(a));
     uuids.sort((a, b) => lastPos(b) - lastPos(a));
@@ -676,6 +690,49 @@
       fr.readAsDataURL(blob);
     });
     const errMsg = (e) => String((e && ((e.name || '') + ' ' + (e.message || ''))) || e).trim().slice(0, 60);
+    const fetchSendShiro = async (u, nm, isZip) => {
+      const r = await apiGet(u, { credentials: 'include' });
+      if (!r.ok) { note(nm + ':' + r.status); return false; }
+      let b64 = '';
+      let spare = null;
+      try { spare = r.clone(); } catch (_) { spare = null; }
+      try { b64 = await blobB64(await r.blob()); } catch (e1) {
+        note(nm + ':blob ' + errMsg(e1));
+        try { b64 = bytesToB64(new Uint8Array(await (spare || r).arrayBuffer())); } catch (e2) { note(nm + ':ab ' + errMsg(e2)); return false; }
+      }
+      let head = '';
+      try { head = atob(b64.slice(0, 8)); } catch (_) { head = ''; }
+      const isPK = head.charCodeAt(0) === 0x50 && head.charCodeAt(1) === 0x4b;
+      if (b64.length < 28 || isPK !== isZip || (!isZip && head.charAt(0) === '<')) { note(nm + ':tak-sesuai(' + Math.floor(b64.length * 3 / 4) + ')'); return false; }
+      const CHB = 524288;
+      for (let off = 0; off < b64.length; off += CHB) {
+        const rr = await send({ type: 'dlChunk', name: nm, b64: b64.slice(off, off + CHB), first: off === 0, last: off + CHB >= b64.length });
+        if (!rr || !rr.ok) { note(nm + ':kirim-gagal'); return false; }
+      }
+      note(nm + ':ok ' + Math.floor(b64.length * 3 / 4));
+      return true;
+    };
+    if (shiro) {
+      // Satu file terbaru per jenis. Urutan di paths sudah "paling baru dulu".
+      const cls = (p) => { const n = p.split('/').pop(); return /^CHECKPOINT_.+\.zip$/i.test(n) ? 'ck' : /^LANJUT_DI_AKUN_LAIN_.+\.txt$/i.test(n) ? 'lj' : /^KEBUTUHAN_ASET_.+\.txt$/i.test(n) ? 'as' : /\.zip$/i.test(n) ? 'fin' : ''; };
+      const by = {};
+      for (const p of paths) { const c = cls(p); if (c) (by[c] = by[c] || []).push(p); }
+      for (const c of Object.keys(by)) {
+        let okc = false;
+        for (const p of by[c]) {
+          if (okc) break;
+          const e = encodeURIComponent(p);
+          const nm = p.split('/').pop();
+          for (const org of orgs) {
+            if (okc) break;
+            for (const u of [`/api/organizations/${org}/conversations/${conv}/wiggle/download-file?path=${e}`, `/api/organizations/${org}/chat_conversations/${conv}/wiggle/download-file?path=${e}`]) {
+              try { if (await fetchSendShiro(u, nm, c === 'ck' || c === 'fin')) { okc = true; got++; break; } } catch (e3) { note(nm + ':err ' + errMsg(e3)); }
+            }
+          }
+        }
+      }
+      return { got, cards: notes.join(' | ') };
+    }
     for (const it of urls) {
       if (doneNames.has(it.n)) continue;
       if (wantBase && !isWant(it.n) && !fallbackNoted) { fallbackNoted = true; note('cadangan:zip-terbaru'); }
@@ -752,6 +809,77 @@
     } finally { mo.disconnect(); }
   }
 
+
+  // ---------- Pasang skill ke akun (halaman Skills claude.ai) ----------
+  // Tanpa API resmi: halaman Skills dibuka, tombol unggah ditekan, file .skill dipasang ke input file, lalu hasilnya dicek dari teks halaman.
+  // Selector dibuat longgar (teks tombol), dan kalau gagal, daftar tombol yang terlihat ikut dilaporkan supaya mudah disesuaikan.
+  const SKILL_ERR_RE = /already exists|sudah ada|duplicate|invalid|not a valid|failed to|couldn.t|could not|too large|terlalu besar|something went wrong|gagal|unsupported|not allowed|upgrade/i;
+  const SKILL_OK_RE = /uploaded|added|installed|created|berhasil|ditambahkan|terpasang/i;
+  async function installSkill(help) {
+    const name = String(help.expect || 'shirovideo').toLowerCase();
+    const force = help.baitCmd === 'force';
+    const pageText = () => ((document.body && document.body.innerText) || '').toLowerCase();
+    const hasName = () => pageText().includes(name);
+    const clickable = () => [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].filter(vis);
+    const labelTxt = (b) => ((b.getAttribute('aria-label') || '') + ' ' + txt(b)).trim();
+    const clickBy = (re) => { const b = clickable().find((x) => re.test(labelTxt(x))); if (!b) return false; try { b.click(); } catch (_) { return false; } return true; };
+    const diag = () => 'tombol: ' + clickable().map(labelTxt).filter(Boolean).slice(0, 25).map((x) => x.slice(0, 28)).join(' | ');
+
+    phase('skill:halaman');
+    await waitFor(() => pageText().length > 300 || isLoggedOut(), 60000, 400);
+    if (isLoggedOut()) return { outcome: 'loggedout', text: '' };
+    if (isChallenge()) return { outcome: 'fail', text: 'why:challenge ' + where() };
+    await sleep(3000);   // daftar skill dimuat belakangan
+    const already = hasName();
+    if (already && !force) return { outcome: 'skill-has', text: 'sudah terpasang' };
+
+    const files = await readUploadFiles(help.uploads || []);
+    if (typeof files === 'string') return { outcome: 'fail', text: 'why:skill-' + files + ' ' + where() };
+
+    phase('skill:tombol');
+    let input = document.querySelector('input[type="file"]');
+    for (let i = 0; i < 4 && !input; i++) {
+      // Urutan umum: tombol "+" / "Add" / "Create" di bagian Skills, lalu menu "Upload a skill".
+      if (i === 0) clickBy(/upload.*skill|unggah.*skill/i) || clickBy(/(add|create|new|tambah|buat).*skill|skill.*(add|create|new|tambah|buat)/i) || clickBy(/^(\+|add|create|new|tambah|buat)\b/i);
+      else clickBy(/upload.*skill|unggah.*skill|upload a skill|upload|unggah/i);
+      await sleep(900);
+      input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
+    }
+    if (!input) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+
+    phase('skill:pasang');
+    try {
+      const dt = new DataTransfer();
+      for (const f of files) dt.items.add(f);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) { return { outcome: 'fail', text: 'why:skill-set-file ' + ((e && e.message) || e), cards: diag() }; }
+
+    phase('skill:tunggu');
+    const end = Date.now() + 90000;
+    let sawDialog = false, clicked = 0, errTxt = '';
+    while (Date.now() < end) {
+      await sleep(1000);
+      const dlg = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis);
+      const alerts = [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' ');
+      const dtxt = dlg.map(txt).join(' ');
+      if (dlg.length) sawDialog = true;
+      const bad = SKILL_ERR_RE.exec(alerts + ' ' + dtxt);
+      if (bad) { errTxt = (alerts + ' ' + dtxt).slice(0, 200); break; }
+      // Dialog konfirmasi: tekan tombol utama sekali
+      if (dlg.length && clicked < 2) {
+        const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => /^(upload|install|add|confirm|save|continue|create|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)));
+        if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
+      }
+      if (SKILL_OK_RE.test(alerts)) return { outcome: 'skill-ok', text: alerts.slice(0, 120) };
+      if (!already && hasName() && !dlg.length) return { outcome: 'skill-ok', text: 'nama skill tampil di daftar' };
+      if (already && sawDialog && !dlg.length) return { outcome: 'skill-ok', text: 'dialog selesai tanpa galat (belum bisa dipastikan versinya)' };
+    }
+    if (errTxt) return { outcome: 'fail', text: 'why:skill-error ' + errTxt, cards: diag() };
+    return { outcome: 'fail', text: 'why:skill-timeout ' + where(), cards: diag() };
+  }
+
   async function runBait(help) {
     const mode = help.bait;
     phase('tunggu-composer');
@@ -772,14 +900,19 @@
     let tPrev = T0;
     const phases = [];
     const lap = (k) => { const n = Date.now(); phases.push(k + ' ' + Math.round((n - tPrev) / 1000) + 'd'); tPrev = n; };
+    const skillMode = mode === 'skill';
     try {
-      if (!(await waitFor(() => composer() || isLoggedOut() || isChallenge(), 120000))) {
+      if (!skillMode && !(await waitFor(() => composer() || isLoggedOut() || isChallenge(), 120000))) {
         res = { outcome: 'fail', text: 'why:no-composer ' + where() };
       } else if (isChallenge()) {
         res = { outcome: 'fail', text: 'why:challenge ' + where() };
       } else if (isLoggedOut()) {
         res = { outcome: 'loggedout', text: '' };
-      } else if (mode !== 'verify' && mode !== 'delete' && mode !== 'dump' && (pre = limitText())) {
+      } else if (skillMode) {
+        const r = await installSkill(help);
+        if (r.cards) cards = r.cards;
+        res = { outcome: r.outcome, text: r.text || '' };
+      } else if (mode !== 'verify' && mode !== 'delete' && mode !== 'dump' && mode !== 'collect' && (pre = limitText())) {
         // Banner limit sudah tampil sebelum mengirim apa pun: itu sudah jawabannya (kolom chat sering dikunci saat limit)
         res = { outcome: 'limit', text: pre };
       } else if (mode === 'dump') {
@@ -813,7 +946,12 @@
           sent = true;
           res = await watchWork();
           lap('kerja');
-          if ((res.outcome === 'done' || res.outcome === 'paused') && help.expect) {
+          if (help.expect === 'shiro' && res.outcome !== 'loggedout') {
+            const c = await collectZip('shiro');
+            cards = c.cards;
+            gotZip = c.got > 0;
+            lap('unduh');
+          } else if ((res.outcome === 'done' || res.outcome === 'paused') && help.expect) {
             const c = await collectZip(help.expect);
             cards = c.cards;
             gotZip = c.got > 0;
