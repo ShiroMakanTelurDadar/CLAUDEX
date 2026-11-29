@@ -435,7 +435,14 @@
       const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
       if (!x || !x.projExport) throw new Error('fitur simpan hanya ada di aplikasi Android (bukan di browser)');
       const res = await x.projExport({ path: jp('Out/' + path), name: `${curName}__${path.replace(/\//g, '__')}` });
-      toast('Tersimpan di ' + ((res && res.where) || 'folder Download'), 5000);
+      // Hasil akhir sudah aman di perangkat: zip tahap lain dihapus dari aplikasi (hanya kalau proyek selesai dan ini zip hasil akhir)
+      let cleaned = 0;
+      try {
+        const lastZip = job && job.status === 'done' && job.plan && job.plan.steps.length ? job.plan.steps[job.plan.steps.length - 1].zip : '';
+        if (lastZip && lastZip === path && R() && R().cleanStages) cleaned = await R().cleanStages(curName);
+      } catch (_) {}
+      toast('Tersimpan di ' + ((res && res.where) || 'folder Download') + (cleaned ? `. ${cleaned} zip tahap dihapus dari aplikasi.` : ''), 6000);
+      if (cleaned) refreshFiles();
       showSaved(res || {}, path);
     } catch (e) { toast('Gagal menyimpan file: ' + ((e && e.message) || e), 8000); }
   }
