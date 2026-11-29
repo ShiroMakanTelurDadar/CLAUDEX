@@ -126,3 +126,7 @@ html[data-theme="lite"] .cpmsg.wait { animation: none; }
   70% { transform: scale(1); box-shadow: 0 0 6px rgba(var(--cyan-rgb), .35); }
 }
 @media (prefers-reduced-motion: reduce) { .splitbeat.on { animation: none; } }
+
+/* Tombol unduh file hasil */
+.cfbtn.dl { font-size: 11.5px; font-weight: 600; padding: 0 8px; white-space: nowrap; }
+.cfbig { width: 100%; margin: 4px 0 2px; font-weight: 700; }
