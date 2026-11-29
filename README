@@ -70,8 +70,30 @@ Button "📁 Proyek estafet" under the tools row. A project is split into small 
 - **Limit in the middle:** the account is marked Limit with its reset time, complete files are kept, and the same step is asked again on the next account for the missing files only. If all accounts are limited the job waits and a notification is set for the earliest reset.
 - **Storage:** `<app files>/Projects/<name>/{In,Out,State}`. "⬇ Hasil" copies Out files to Download. State holds `job.json`, `plan.json`, `progress.md`, `log.jsonl`, and `raw/` (raw replies and conversation data).
 - **"🔬 Uji chat":** reads the conversation data of a chat from claude.ai's internal API and saves it as `dump-....json` in Download. Use it on a chat cut by the limit to see what the server kept (sandbox commands, files, text before the limit).
-- **Not done yet:** SD card / Google Drive, sending attachments, downloading files Claude made in its sandbox, video rendering. The internal API is unofficial and may change.
+- **Not done yet:** SD card / Google Drive, video rendering. (Zip attachments and zip downloads already work.) The internal API is unofficial and may change.
 - **Pure logic tests:** `www/relay-core.js` has no device code and can be tested in Node.
+
+### Shirovideo mode (skill installed on every account)
+
+When creating a relay project choose **Shirovideo (skill)**. Install `shirovideo-v2.4.skill` (same version) on every account of the pool first, and keep Code execution on. The skill makes its own stages and checkpoints, so the app does not plan anything.
+
+- **First session:** the app sends "Pakai skill shirovideo ..." with your description and the files in `In/` (project zip, GLB, `narration.mp3`, `narration.srt`, txt; up to 10 files).
+- **Output:** after every session the app downloads the skill files from the chat: `CHECKPOINT_<slug>.zip`, `LANJUT_DI_AKUN_LAIN_<slug>.txt`, the final `<slug>.zip`, and `KEBUTUHAN_ASET_<slug>.txt`. They are saved in `Out/`. This also runs when the account hit the limit.
+- **Limit in the middle:** the account is marked Limit, the latest checkpoint is attached to a NEW chat of the next account with the message from the LANJUT txt. The skill resumes from the next stage. Only the stage that was running when the limit hit is lost: the app tells the skill to save a checkpoint after EVERY stage, not only at its save points (skill v2.4 also packs automatically on every `done`).
+- **Progress:** read from the LANJUT txt (`N/M tahap`) and shown on the project card and chat page.
+- **Done:** when the final zip arrives. Render it on your laptop (`npm install`, `npm run prep`, `npx tsc --noEmit`, `npm run studio`, `npm run render`).
+- **Stop rule:** two different accounts in a row that give no new checkpoint stop the job (so no third account is wasted). Check that the skill is active and Code execution is on in those accounts. Free plans may not allow skills at all; test one account by hand first.
+- **Not tested on a device yet:** whether files can still be downloaded from a chat after the limit. Use "Uji file" and "Uji chat" to check.
+- **Generic mode** ("Umum") is unchanged: Claude writes its own plan, one zip per step.
+
+### Install a skill on all accounts
+
+Relay drawer, button **🧩 Pasang skill**. Pick a `.skill` file (for example `shirovideo-v2.4.skill`), tick the accounts, tap Pasang. The app opens each account in the hidden session, opens the claude.ai Skills page, presses the upload button, attaches the file, confirms the dialog, and reports one line per account (installed / already there / not logged in / failed).
+
+- "Try to overwrite" is on by default so an account with an older version gets the new one. If claude.ai refuses because the skill already exists, that account is reported as failed: remove the old skill there by hand and run again.
+- Needs the new APK (native change) and extension 1.26.
+- **Not tested on claude.ai yet.** The button search uses visible button text, so a wording change breaks it. On failure the line shows the visible buttons; adjust the regexes in `installSkill` in `www/limitwatch/content.js`. Tested only against mock pages.
+- Code execution must be on in each account. The app does not change that setting.
 
 ### Build the APK (GitHub Actions)
 
@@ -191,8 +213,30 @@ Tombol "📁 Proyek estafet" di bawah baris alat. Proyek dipecah jadi langkah ke
 - **Limit di tengah langkah:** akun ditandai Limit beserta jam resetnya, file yang utuh disimpan, dan langkah yang sama diminta ulang di akun berikutnya hanya untuk file yang kurang. Kalau semua akun limit, job menunggu dan notifikasi dipasang di jam reset paling awal.
 - **Penyimpanan:** `<folder app>/Projects/<nama>/{In,Out,State}`. "⬇ Hasil" menyalin file Out ke Download. State berisi `job.json`, `plan.json`, `progress.md`, `log.jsonl`, dan `raw/` (balasan mentah dan data percakapan).
 - **"🔬 Uji chat":** membaca data percakapan sebuah chat lewat API internal claude.ai dan menyimpannya sebagai `dump-....json` di Download. Pakai pada chat yang terpotong limit untuk melihat apa yang disimpan server (perintah sandbox, file, teks sebelum limit).
-- **Belum ada:** SD card / Google Drive, kirim lampiran, unduh file buatan sandbox Claude, render video. API internal tidak resmi dan bisa berubah.
+- **Belum ada:** SD card / Google Drive, render video. (Lampiran zip dan unduh zip sudah jalan.) API internal tidak resmi dan bisa berubah.
 - **Uji logika:** `www/relay-core.js` tidak berisi kode perangkat dan bisa diuji di Node.
+
+### Mode Shirovideo (skill terpasang di semua akun)
+
+Saat membuat proyek estafet pilih **Shirovideo (skill)**. Pasang dulu `shirovideo-v2.4.skill` (versi sama) di SEMUA akun pool dan biarkan Code execution menyala. Skill membuat tahap dan checkpoint sendiri, jadi aplikasi tidak menyusun rencana.
+
+- **Sesi pertama:** aplikasi mengirim "Pakai skill shirovideo ..." berisi deskripsimu dan file di `In/` (zip proyek, GLB, `narration.mp3`, `narration.srt`, txt; maksimal 10 file).
+- **Keluaran:** tiap sesi selesai, aplikasi mengunduh file skill dari chat: `CHECKPOINT_<slug>.zip`, `LANJUT_DI_AKUN_LAIN_<slug>.txt`, `<slug>.zip` akhir, dan `KEBUTUHAN_ASET_<slug>.txt`. Disimpan di `Out/`. Ini juga jalan saat akun kena limit.
+- **Limit di tengah jalan:** akun ditandai Limit, checkpoint terbaru dilampirkan ke chat BARU akun berikutnya bersama pesan dari txt LANJUT. Skill lanjut dari tahap berikutnya. Hanya tahap yang sedang berjalan saat limit yang hilang: aplikasi menyuruh skill menyimpan checkpoint SETELAH SETIAP tahap, bukan hanya di titik simpannya (skill v2.4 juga otomatis pack di setiap `done`).
+- **Kemajuan:** dibaca dari txt LANJUT (`N/M tahap`), tampil di kartu proyek dan halaman chat.
+- **Selesai:** saat zip akhir tiba. Render di laptop (`npm install`, `npm run prep`, `npx tsc --noEmit`, `npm run studio`, `npm run render`).
+- **Aturan berhenti:** dua akun BERBEDA berturut-turut tanpa checkpoint baru menghentikan job (akun ketiga tidak dibuang). Cek skill aktif dan Code execution menyala di akun itu. Paket gratis mungkin tidak boleh memasang skill; coba dulu manual di satu akun.
+- **Belum diuji di perangkat:** apakah file masih bisa diunduh dari chat setelah limit. Pakai "Uji file" dan "Uji chat" untuk memeriksa.
+- **Mode umum** ("Umum") tidak berubah: Claude menulis rencana sendiri, satu zip per langkah.
+
+### Pasang skill ke semua akun
+
+Laci estafet, tombol **🧩 Pasang skill**. Pilih file `.skill` (mis. `shirovideo-v2.4.skill`), centang akun, ketuk Pasang. Aplikasi membuka tiap akun di sesi tersembunyi, membuka halaman Skills claude.ai, menekan tombol unggah, memasang file, mengonfirmasi dialog, lalu melaporkan satu baris per akun (terpasang / sudah ada / belum login / gagal).
+
+- "Coba timpa" menyala secara bawaan supaya akun dengan versi lama mendapat versi baru. Kalau claude.ai menolak karena skill sudah ada, akun itu dilaporkan gagal: hapus skill lama di akun itu secara manual lalu jalankan lagi.
+- Butuh APK baru (ada perubahan native) dan ekstensi 1.26.
+- **Belum diuji di claude.ai.** Pencarian tombol memakai teks tombol yang terlihat, jadi perubahan kata-kata di situs bisa merusaknya. Saat gagal, baris hasil memuat daftar tombol yang terlihat; sesuaikan regex di `installSkill` pada `www/limitwatch/content.js`. Baru diuji pada halaman tiruan.
+- Code execution harus menyala di tiap akun. Aplikasi tidak mengubah pengaturan itu.
 
 ### Build APK (GitHub Actions)
 
