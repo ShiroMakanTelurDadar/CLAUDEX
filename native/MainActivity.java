@@ -117,6 +117,7 @@ public class MainActivity extends BridgeActivity {
         protected void handleOnPause() {
             super.handleOnPause();
             GeckoActivity.sHostVisible = false;
+            try { GeckoActivity.moveHiddenToOverlay(getContext().getApplicationContext()); } catch (Throwable ignored) { }
         }
 
         // Layanan latar depan: menjaga proses aplikasi tetap hidup supaya cek otomatis dan pancingan jalan walau layar mati / aplikasi diminimalkan
@@ -1220,6 +1221,11 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 sHiddenView = null;
             }
+            attachOverlay(s, ctx);
+        }
+
+        // Pasang sesi di jendela overlay hampir transparan (tetap dirender walau aplikasi di belakang / layar mati)
+        private static void attachOverlay(GeckoSession s, Context ctx) {
             try {
                 if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return;
                 WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -1248,6 +1254,38 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 sOverlayView = null;
                 sOverlayWm = null;
+            }
+        }
+
+        // Aplikasi ditinggalkan saat sesi tersembunyi sedang bekerja di view activity: pindahkan ke overlay supaya halaman tidak dibekukan.
+        static void moveHiddenToOverlay(Context ctx) {
+            try {
+                GeckoView v = sHiddenView;
+                if (v == null || !"activity".equals(sViewKind)) return;
+                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return;
+                GeckoSession s = v.getSession();
+                if (s == null) return;
+                v.releaseSession();
+                ViewGroup p = (ViewGroup) v.getParent();
+                if (p != null) p.removeView(v);
+                sHiddenView = null;
+                sViewKind = "none";
+                attachOverlay(s, ctx);
+                if ("none".equals(sViewKind)) {
+                    // Overlay gagal: kembalikan ke activity supaya sesi tidak lepas
+                    Activity act = sHost == null ? null : sHost.get();
+                    if (act != null && !act.isFinishing()) {
+                        ViewGroup content = act.findViewById(android.R.id.content);
+                        if (content != null) {
+                            GeckoView nv = new GeckoView(act);
+                            nv.setSession(s);
+                            content.addView(nv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                            sHiddenView = nv;
+                            sViewKind = "activity";
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
             }
         }
 
