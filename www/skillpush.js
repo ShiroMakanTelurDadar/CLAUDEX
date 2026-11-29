@@ -7,8 +7,9 @@
   const R = () => window.Relay;
   const g = () => (typeof P !== 'undefined' && P.GeckoBrowser) || null;
   const SKILL_DIR = '_skill';
-  // Halaman Plugins (Add > Upload plugin). Daftar dibuat larik supaya alamat cadangan mudah ditambah.
-  const SKILL_URLS = ['https://claude.ai/plugins'];
+  // Alamat unggah langsung dicoba dulu (tanpa klik Add > Upload plugin). Kalau tombol/input unggah tidak ketemu di sana
+  // (skill-no-upload), otomatis lanjut ke halaman Plugins biasa. Akun ditentukan cookie sesi tersembunyi, jadi alamat sama dipakai semua akun.
+  const SKILL_URLS = ['https://claude.ai/plugins/new/upload', 'https://claude.ai/plugins'];
   const TIMEOUT = 150000;
   let busy = false, cancelReq = false;
 
@@ -86,7 +87,7 @@
       ), fileIn, nameEl,
       el('div', { class: 'hint2', text: 'Akun yang dipakai (belum login dilewati):' }), poolEl,
       el('label', { class: 'hint2' }, forceCb, ' Coba timpa kalau skill sudah ada (untuk naik versi)'),
-      el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins > Add > Upload plugin. Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi).' }),
+      el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins/new/upload (cadangan: claude.ai/plugins > Add > Upload plugin). Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi).' }),
       outEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => { cancelReq = true; try { const G = g(); G && G.cancelCheck && G.cancelCheck(); } catch (_) {} m.remove(); } }),
