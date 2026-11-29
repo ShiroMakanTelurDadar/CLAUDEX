@@ -118,6 +118,21 @@ public class MainActivity extends BridgeActivity {
             super.handleOnPause();
             GeckoActivity.sHostVisible = false;
             try { GeckoActivity.moveHiddenToOverlay(getContext().getApplicationContext()); } catch (Throwable ignored) { }
+            keepWebViewRunning();
+        }
+
+        @Override
+        protected void handleOnStop() {
+            super.handleOnStop();
+            keepWebViewRunning();
+        }
+
+        // Saat aplikasi di belakang, jangan biarkan timer/JS tampilan utama dijeda (orkestrasi proyek ada di sana)
+        private void keepWebViewRunning() {
+            try {
+                android.webkit.WebView w = getBridge().getWebView();
+                if (w != null) { w.onResume(); w.resumeTimers(); }
+            } catch (Throwable ignored) { }
         }
 
         // Layanan latar depan: menjaga proses aplikasi tetap hidup supaya cek otomatis dan pancingan jalan walau layar mati / aplikasi diminimalkan
@@ -1371,7 +1386,7 @@ public class MainActivity extends BridgeActivity {
 
         private static String buildDiag() {
             String load = sPageStarts == 0 ? "tidak mulai" : sPageStops == 0 ? "belum selesai" : sPageOk ? "selesai" : "gagal";
-            return "ext=" + (sExtInfo.isEmpty() ? "?" : sExtInfo)
+            return "t0=" + sDiagWall + "; t1=" + System.currentTimeMillis() + "; ext=" + (sExtInfo.isEmpty() ? "?" : sExtInfo)
                     + "; muat=" + load
                     + "; hello=" + (sHello ? sHelloInfo : "tidak")
                     + "; url=" + sLastUrl
