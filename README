@@ -88,9 +88,10 @@ When creating a relay project choose **Shirovideo (skill)**. Install `shirovideo
 
 ### Install a skill on all accounts
 
-Relay drawer, button **🧩 Pasang skill**. Pick a `.skill` file (for example `shirovideo-v2.4.skill`), tick the accounts, tap Pasang. The app opens each account in the hidden session, opens the claude.ai Skills page, presses the upload button, attaches the file, confirms the dialog, and reports one line per account (installed / already there / not logged in / failed).
+Relay drawer, button **🧩 Pasang skill**. Pick a `.skill` file (for example `shirovideo-v2.4.skill`), tick the accounts, tap Pasang. The app opens each account in the hidden session, opens claude.ai/plugins, presses Add > Upload plugin, attaches the file (or drops it if no file input appears), confirms the dialog, and reports one line per account (installed / already there / not logged in / failed).
 
 - "Try to overwrite" is on by default so an account with an older version gets the new one. If claude.ai refuses because the skill already exists, that account is reported as failed: remove the old skill there by hand and run again.
+- The file is kept in app storage only while needed: it is deleted automatically once every ticked account is installed. If some accounts fail it stays so you can tap Pasang again (accounts already done are skipped); "Buang file" deletes it by hand.
 - Needs the new APK (native change) and extension 1.26.
 - **Not tested on claude.ai yet.** The button search uses visible button text, so a wording change breaks it. On failure the line shows the visible buttons; adjust the regexes in `installSkill` in `www/limitwatch/content.js`. Tested only against mock pages.
 - Code execution must be on in each account. The app does not change that setting.
@@ -231,9 +232,10 @@ Saat membuat proyek estafet pilih **Shirovideo (skill)**. Pasang dulu `shirovide
 
 ### Pasang skill ke semua akun
 
-Laci estafet, tombol **🧩 Pasang skill**. Pilih file `.skill` (mis. `shirovideo-v2.4.skill`), centang akun, ketuk Pasang. Aplikasi membuka tiap akun di sesi tersembunyi, membuka halaman Skills claude.ai, menekan tombol unggah, memasang file, mengonfirmasi dialog, lalu melaporkan satu baris per akun (terpasang / sudah ada / belum login / gagal).
+Laci estafet, tombol **🧩 Pasang skill**. Pilih file `.skill` (mis. `shirovideo-v2.4.skill`), centang akun, ketuk Pasang. Aplikasi membuka tiap akun di sesi tersembunyi, membuka claude.ai/plugins, menekan Add > Upload plugin, memasang file (atau menjatuhkannya kalau input file tidak muncul), mengonfirmasi dialog, lalu melaporkan satu baris per akun (terpasang / sudah ada / belum login / gagal).
 
 - "Coba timpa" menyala secara bawaan supaya akun dengan versi lama mendapat versi baru. Kalau claude.ai menolak karena skill sudah ada, akun itu dilaporkan gagal: hapus skill lama di akun itu secara manual lalu jalankan lagi.
+- File hanya disimpan di penyimpanan aplikasi selama dibutuhkan: dihapus otomatis begitu semua akun terpilih terpasang. Kalau ada akun gagal, file tetap ada supaya bisa Pasang lagi (akun yang sudah selesai dilewati); "Buang file" menghapusnya manual.
 - Butuh APK baru (ada perubahan native) dan ekstensi 1.26.
 - **Belum diuji di claude.ai.** Pencarian tombol memakai teks tombol yang terlihat, jadi perubahan kata-kata di situs bisa merusaknya. Saat gagal, baris hasil memuat daftar tombol yang terlihat; sesuaikan regex di `installSkill` pada `www/limitwatch/content.js`. Baru diuji pada halaman tiruan.
 - Code execution harus menyala di tiap akun. Aplikasi tidak mengubah pengaturan itu.
