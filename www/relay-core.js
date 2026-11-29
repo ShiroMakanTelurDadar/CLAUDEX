@@ -350,7 +350,116 @@
     return out;
   }
 
+  // ---------- Mode shirovideo (skill terpasang di semua akun) ----------
+  // Satu "sesi" = satu chat baru di satu akun. Skill yang mengerjakan semuanya (tahap, checkpoint, zip); aplikasi hanya:
+  //   1) kirim brief + lampiran (sesi pertama) atau checkpoint terakhir (sesi lanjutan),
+  //   2) unduh keluaran skill (CHECKPOINT_*.zip, LANJUT_DI_AKUN_LAIN_*.txt, <slug>.zip, KEBUTUHAN_ASET_*.txt),
+  //   3) kalau akun kena limit, kirim checkpoint terakhir ke akun berikutnya.
+  const SHIRO_MAX_ATTACH = 10;                 // lampiran sesi pertama (batas claude.ai 20 file)
+  const SHIRO_MAX_SESSIONS = 40;               // pengaman: jumlah sesi per proyek
+  const SHIRO_RESUME_MSG = 'Lanjutkan proyek dari checkpoint terlampir dengan skill shirovideo. Jangan ulang tahap yang sudah selesai dan jangan tanya ulang brief.';
+  const SHIRO_AUTO = [
+    'Pekerjaan ini dijalankan otomatis oleh aplikasi dan tidak ada pengguna yang menjawab pertanyaan.',
+    'Jangan mengajukan pertanyaan: ambil asumsi paling masuk akal dan tulis satu baris. Jangan menjelaskan panjang.',
+    'ATURAN SIMPAN (wajib, limit bisa datang kapan saja): simpan checkpoint SETELAH SETIAP TAHAP selesai, bukan hanya di TITIK SIMPAN. Jangan mulai tahap berikutnya sebelum itu.',
+    'Caranya: tandai tahap dengan checkpoint.py done (skill v2.4 otomatis pack; kalau tidak, jalankan checkpoint.py pack sendiri), lalu present_files untuk zip checkpoint dan LANJUT_DI_AKUN_LAIN txt. Satu tahap = satu checkpoint. Tahap yang terpotong limit boleh hilang, tahap yang sudah selesai tidak boleh.',
+    'Kerjakan satu tahap kecil per giliran dan jangan menggabung beberapa tahap dalam satu langkah panjang.',
+  ].join('\n');
+
+  // Jenis file keluaran skill menurut namanya: checkpoint | lanjut | aset | final | ''
+  function classifyOutput(name) {
+    const n = String(name || '').split('/').pop();
+    if (/^CHECKPOINT_.+\.zip$/i.test(n)) return 'checkpoint';
+    if (/^LANJUT_DI_AKUN_LAIN_.+\.txt$/i.test(n)) return 'lanjut';
+    if (/^KEBUTUHAN_ASET_.+\.txt$/i.test(n)) return 'aset';
+    if (/\.zip$/i.test(n)) return 'final';
+    return '';
+  }
+
+  // Dari daftar unduhan satu sesi ([{path,name,size,zip}]): satu file terbaik per jenis. Zip harus berawalan PK, txt tidak boleh.
+  function pickOutputs(downloads) {
+    const out = { checkpoint: null, lanjut: null, aset: null, final: null };
+    for (const d of Array.isArray(downloads) ? downloads : []) {
+      if (!d || !(d.size > 20)) continue;
+      const k = classifyOutput(d.name);
+      if (!k) continue;
+      if ((k === 'checkpoint' || k === 'final') !== !!d.zip) continue;
+      out[k] = d;   // yang muncul belakangan menang
+    }
+    return out;
+  }
+
+  // Baca LANJUT_DI_AKUN_LAIN_<slug>.txt buatan checkpoint.py (handoff_text). Semua bagian opsional.
+  // Header tabel: "<judul>  |  jalur B  |  5/20 tahap  |  skill v2.3"
+  function parseHandoff(txt) {
+    const t = String(txt || '');
+    const r = { ok: false, title: '', route: '', done: 0, total: 0, skillVersion: '', next: '', finished: false, rows: [], message: '' };
+    const h = /^(.*?)\s+\|\s+jalur\s+([AB])\s+\|\s+(\d+)\/(\d+)\s+tahap\s+\|\s+skill v(\S+)\s*$/mi.exec(t);
+    if (h) { r.ok = true; r.title = h[1].trim(); r.route = h[2].toUpperCase(); r.done = +h[3]; r.total = +h[4]; r.skillVersion = h[5]; }
+    const nx = /^BERIKUTNYA:\s*(.+?)\s*$/mi.exec(t);
+    if (nx) { r.next = nx[1]; r.finished = /semua tahap selesai/i.test(nx[1]); }
+    r.rows = t.split('\n').filter((l) => /^\s+\[[x \-]\]\s/.test(l)).map((l) => l.trim());
+    const lines = t.split('\n');
+    const at = lines.findIndex((l) => /Kirim pesan ini apa adanya/i.test(l));
+    if (at >= 0) {
+      const msg = [];
+      for (let i = at + 1; i < lines.length; i++) {
+        const l = lines[i].trim();
+        if (!l) { if (msg.length) break; continue; }
+        if (/^CATATAN/i.test(l)) break;
+        msg.push(l);
+      }
+      r.message = msg.join(' ');
+    }
+    return r;
+  }
+
+  const shiroHint = (stats) => {
+    const m = measure(stats);
+    if (!m.known) return '';
+    return `CATATAN JATAH: rata-rata satu akun hanya menyelesaikan ±${m.avg.toFixed(1)} tahap checkpoint sebelum limit. Hemat jatah dan simpan checkpoint (pack + present_files) segera setelah tiap tahap kecil selesai.`;
+  };
+
+  // Daftar lampiran sesi pertama dalam kalimat. files = nama file di In/ yang ikut dilampirkan.
+  function shiroStartPrompt(brief, files, stats) {
+    const b = String(brief || '').trim().slice(0, BRIEF_MAX);
+    const f = (files || []).slice(0, SHIRO_MAX_ATTACH);
+    return [
+      'Pakai skill shirovideo untuk membuat video berikut.',
+      '',
+      b || '(Tidak ada deskripsi tertulis: pakai lampiran sebagai bahan. Kalau lampiran juga tidak cukup untuk menentukan topik, pilih topik "A vs B" yang paling masuk akal dari lampiran.)',
+      f.length ? '\nLampiran chat ini: ' + f.join(', ') + '. Periksa isinya sebagai bahan (zip checkpoint = lanjutkan, zip proyek lama = bahan, GLB = subjek, narration.mp3 / narration.srt = narasi final, txt = narasi atau naskah).' : '',
+      '',
+      SHIRO_AUTO,
+      shiroHint(stats) ? '\n' + shiroHint(stats) : '',
+    ].filter((x) => x !== '').join('\n');
+  }
+
+  // Sesi lanjutan: pesan dari LANJUT_DI_AKUN_LAIN txt (kalau terbaca) + aturan otomatis. Checkpoint dilampirkan oleh aplikasi.
+  function shiroResumePrompt(handoff, ckptName, stats) {
+    const h = handoff && handoff.message ? handoff.message : SHIRO_RESUME_MSG;
+    return [
+      'Pakai skill shirovideo.',
+      h,
+      ckptName ? `Zip checkpoint terlampir: ${ckptName}.` : '',
+      '',
+      SHIRO_AUTO,
+      shiroHint(stats) ? '\n' + shiroHint(stats) : '',
+    ].filter((x) => x !== '').join('\n');
+  }
+
+  // Teks progres untuk State/progress.md dan kolom chat
+  function shiroProgressText(name, s) {
+    const lines = [`# Progres: ${name}`, ''];
+    if (!s || !s.total) { lines.push('Belum ada checkpoint dari skill.'); return lines.join('\n'); }
+    lines.push(`${s.title || name} · ${s.done}/${s.total} tahap · skill v${s.skillVersion || '?'}`);
+    for (const r of s.rows || []) lines.push(r);
+    lines.push('BERIKUTNYA: ' + (s.finished ? 'semua tahap selesai' : (s.next || '?')));
+    return lines.join('\n');
+  }
+
   const api = {
+    SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
     buildProgress, pickAccount, measure, budgetHint, shouldStopStage, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
