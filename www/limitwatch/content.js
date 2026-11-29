@@ -846,22 +846,45 @@
     const uploadItem = () => clickable().find((x) => /upload (a )?(plugin|skill)|unggah (plugin|skill)/i.test(labelTxt(x)));
     const addBtn = () => clickable().find((x) => /^add\b/i.test(labelTxt(x)) && !/connector|marketplace/i.test(labelTxt(x)));
     // Jatuhkan file seperti drag and drop ke kotak unggah
-    const dropOn = (tg) => {
+    const dropOn = async (tg) => {
       const dt0 = new DataTransfer();
       for (const f of files) dt0.items.add(f);
       for (const n of ['dragenter', 'dragover', 'drop']) {
         let ev;
         try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt0 }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt0; } catch (_2) {} }
         tg.dispatchEvent(ev);
+        await sleep(120);   // beri React waktu memproses tiap tahap drag
       }
     };
-    const zone = () => [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [aria-label*="drop" i], [aria-label*="upload" i], [role="presentation"]')].filter(vis)[0] || document.querySelector('main') || document.body;
-    const fileShown = () => pageText().includes(name) || [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(vis);
+    // Pasang lewat input file tersembunyi (kotak unggah react-dropzone selalu punya satu)
+    const setInput = (inp) => {
+      try {
+        const dt = new DataTransfer();
+        for (const f of files) dt.items.add(f);
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      } catch (_) { return false; }
+    };
+    // Kotak unggah = elemen berteks "Drag and drop ..." (di halaman nyata berupa tombol). Cadangan: selector class/aria, lalu main.
+    const zone = () => clickable().find((x) => /drag\s*(and|&)?\s*drop/i.test(labelTxt(x)))
+      || [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [aria-label*="drop" i]')].filter(vis)[0]
+      || document.querySelector('main') || document.body;
+    const isOn = (x) => !!x && !x.disabled && x.getAttribute('aria-disabled') !== 'true';
+    // Tombol kirim "Upload" (persis itu saja, bukan "Upload plugin"); aktif hanya setelah file diterima
+    const submitBtn = () => clickable().find((x) => /^(upload|unggah)$/i.test(labelTxt(x)));
+    // Tanda file diterima: nama file tampil di halaman (kartu "Plugin file"). Tombol Upload sendiri bukan tanda (bisa sudah menyala sebelum ada file).
+    const fileShown = () => files.some((f) => pageText().includes(String(f.name || '').toLowerCase()));
     let dropped = false;
-    // Halaman /plugins/new/upload: kotak unggah sudah ada, jatuhkan file langsung. Kalau tidak ada tanda file diterima 4 detik, pakai input file.
+    // Halaman /plugins/new/upload: jatuhkan file ke kotak unggah, lalu tunggu kartu file + tombol Upload di bawah. Kalau 4 detik tidak muncul, coba input file.
     if (onUploadPage) {
-      try { dropOn(zone()); dropped = true; } catch (_) {}
-      if (dropped && !(await waitFor(fileShown, 4000, 250))) dropped = false;
+      try { await dropOn(zone()); } catch (_) {}
+      if (await waitFor(fileShown, 4000, 250)) dropped = true;
+      else {
+        const inp = document.querySelector('input[type="file"]');
+        if (inp && setInput(inp) && await waitFor(fileShown, 4000, 250)) dropped = true;
+      }
     }
     let input = dropped ? null : document.querySelector('input[type="file"]');
     if (!input && onUploadPage && !dropped) input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
@@ -883,7 +906,7 @@
     if (!input && !dropped) {
       if (!uploadItem() && !addBtn() && !onUploadPage) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
       // Cadangan: jatuhkan file ke halaman
-      try { dropOn(zone()); dropped = true; } catch (_) {}
+      try { await dropOn(zone()); dropped = true; } catch (_) {}
       if (!dropped) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
     }
 
@@ -909,14 +932,11 @@
       if (dlg.length) sawDialog = true;
       const bad = SKILL_ERR_RE.exec(alerts + ' ' + dtxt);
       if (bad) { errTxt = (alerts + ' ' + dtxt).slice(0, 200); break; }
-      // Dialog konfirmasi: tekan tombol utama sekali
-      if (dlg.length && clicked < 2) {
-        const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => /^(upload|install|add|confirm|save|continue|create|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)));
-        if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
-      }
-      // Halaman unggah (bukan dialog): tekan tombol kirim sekali setelah file terpasang. Tombol nonaktif dilewati.
-      if (onUploadPage && !dlg.length && clicked < 1 && Date.now() > end - 88000) {
-        const b = clickable().find((x) => /^(install|submit|confirm|continue|create|save|publish|upload|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)) && !/plugin|skill/i.test(labelTxt(x)) && !x.disabled && x.getAttribute('aria-disabled') !== 'true');
+      // Halaman unggah: setelah kartu file tampil, cari tombol "Upload" di bagian bawah dan tekan sekali, hanya kalau menyala. Tombol nonaktif tidak dihitung.
+      if (onUploadPage && clicked < 1 && fileShown() && isOn(submitBtn())) { try { submitBtn().click(); clicked++; } catch (_) {} await sleep(1500); continue; }
+      // Dialog konfirmasi (halaman Plugins biasa): tekan tombol utama yang aktif, maksimal dua kali
+      if (!onUploadPage && dlg.length && clicked < 2) {
+        const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => isOn(x) && /^(upload|install|add|confirm|save|continue|create|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)));
         if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
       }
       if (SKILL_OK_RE.test(alerts)) return { outcome: 'skill-ok', text: alerts.slice(0, 120) };
@@ -925,7 +945,7 @@
       if (already && sawDialog && !dlg.length) return { outcome: 'skill-ok', text: 'dialog selesai tanpa galat (belum bisa dipastikan versinya)' };
     }
     if (errTxt) return { outcome: 'fail', text: 'why:skill-error ' + errTxt, cards: diag() };
-    return { outcome: 'fail', text: 'why:skill-timeout ' + where(), cards: diag() };
+    return { outcome: 'fail', text: 'why:skill-timeout ' + where() + ` dropped=${dropped ? 1 : 0} input=${input ? 1 : 0} diterima=${fileShown() ? 1 : 0} klik=${clicked}`, cards: diag() };
   }
 
   async function runBait(help) {
