@@ -837,24 +837,54 @@
     if (typeof files === 'string') return { outcome: 'fail', text: 'why:skill-' + files + ' ' + where() };
 
     phase('skill:tombol');
+    // Halaman claude.ai/plugins: tombol "Add" (kanan atas) -> "Upload plugin". Kalau tombol Add tidak ada (tampilan sempit / halaman lain),
+    // buka panel samping (tombol kiri atas) lalu pilih Plugins. Kalau input file tidak pernah muncul, file dijatuhkan seperti drag and drop.
+    const uploadItem = () => clickable().find((x) => /upload (a )?(plugin|skill)|unggah (plugin|skill)/i.test(labelTxt(x)));
+    const addBtn = () => clickable().find((x) => /^add\b/i.test(labelTxt(x)) && !/connector|marketplace/i.test(labelTxt(x)));
     let input = document.querySelector('input[type="file"]');
     for (let i = 0; i < 4 && !input; i++) {
-      // Urutan umum: tombol "+" / "Add" / "Create" di bagian Skills, lalu menu "Upload a skill".
-      if (i === 0) clickBy(/upload.*skill|unggah.*skill/i) || clickBy(/(add|create|new|tambah|buat).*skill|skill.*(add|create|new|tambah|buat)/i) || clickBy(/^(\+|add|create|new|tambah|buat)\b/i);
-      else clickBy(/upload.*skill|unggah.*skill|upload a skill|upload|unggah/i);
-      await sleep(900);
-      input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
+      if (!uploadItem()) {
+        const ab = addBtn();
+        if (ab) { try { ab.click(); } catch (_) {} await sleep(900); }
+        else if (i === 1) {
+          const sb = clickable().find((x) => /sidebar|menu|navigation|panel|samping/i.test(labelTxt(x)));
+          if (sb) { try { sb.click(); } catch (_) {} await sleep(900); }
+          const pl = clickable().find((x) => /^plugins?\b/i.test(labelTxt(x)));
+          if (pl) { try { pl.click(); } catch (_) {} await sleep(2500); }
+        }
+      }
+      const it = uploadItem();
+      if (it) { try { it.click(); } catch (_) {} await sleep(900); }
+      input = await waitFor(() => document.querySelector('input[type="file"]'), 3000, 250);
     }
-    if (!input) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+    let dropped = false;
+    if (!input) {
+      if (!uploadItem() && !addBtn()) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+      // Cadangan: jatuhkan file ke halaman
+      try {
+        const dt0 = new DataTransfer();
+        for (const f of files) dt0.items.add(f);
+        const tg = document.querySelector('main') || document.body;
+        for (const n of ['dragenter', 'dragover', 'drop']) {
+          let ev;
+          try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt0 }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt0; } catch (_2) {} }
+          tg.dispatchEvent(ev);
+        }
+        dropped = true;
+      } catch (_) {}
+      if (!dropped) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+    }
 
     phase('skill:pasang');
-    try {
-      const dt = new DataTransfer();
-      for (const f of files) dt.items.add(f);
-      input.files = dt.files;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    } catch (e) { return { outcome: 'fail', text: 'why:skill-set-file ' + ((e && e.message) || e), cards: diag() }; }
+    if (input && !dropped) {
+      try {
+        const dt = new DataTransfer();
+        for (const f of files) dt.items.add(f);
+        input.files = dt.files;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (e) { return { outcome: 'fail', text: 'why:skill-set-file ' + ((e && e.message) || e), cards: diag() }; }
+    }
 
     phase('skill:tunggu');
     const end = Date.now() + 90000;
