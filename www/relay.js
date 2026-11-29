@@ -574,6 +574,21 @@
     return job;
   }
 
+  // Setelah hasil akhir berhasil diunduh: hapus zip tahap lain dari aplikasi (hasil akhir tetap disimpan). Hanya untuk proyek yang sudah selesai.
+  async function cleanStages(name) {
+    const j = await loadJob(name);
+    if (!j || j.status !== 'done' || !j.plan || !j.plan.steps.length) return 0;
+    const last = j.plan.steps[j.plan.steps.length - 1].zip;
+    const stageZips = new Set(j.plan.steps.map((s) => s.zip).filter((z) => z && z !== last));
+    let n = 0;
+    for (const f of await fs.list(jp(name, 'Out'))) {
+      if (!stageZips.has(f.path)) continue;
+      try { await fs.del(jp(name, 'Out/' + f.path)); n++; } catch (_) {}
+    }
+    if (n) await logEv(name, 'stages-cleaned', { n });
+    return n;
+  }
+
   // Hanya hasil akhir (zip tahap terakhir) yang boleh diunduh ke perangkat; zip tahap lain tetap di dalam aplikasi.
   async function exportProject(name) {
     const j = await loadJob(name);
@@ -581,7 +596,9 @@
     if (!last) { toast('Hasil akhir belum ada. Tombol unduh aktif setelah proyek selesai.'); return; }
     try {
       const res = await g().projExport({ path: jp(name, 'Out/' + last), name: `${name}__${last.replace(/\//g, '__')}` });
-      toast('Hasil akhir tersimpan di ' + ((res && res.where) || 'folder Download'), 6000);
+      let n = 0;
+      try { n = await cleanStages(name); } catch (_) {}
+      toast('Hasil akhir tersimpan di ' + ((res && res.where) || 'folder Download') + (n ? `. ${n} zip tahap dihapus dari aplikasi.` : ''), 7000);
     } catch (e) { toast('Gagal menyimpan hasil akhir: ' + ((e && e.message) || e), 8000); }
   }
 
@@ -981,7 +998,7 @@
   window.Relay = {
     runJob, createProject, refreshJobs, dumpChat, markLimit, splitStage, collectManual, transferForm, settingsForm, testTransfer,
     // dipakai halaman estafet (chat.js)
-    ready, fs, loadJob, saveJob, modal, newProjectForm, dumpForm, showLog, exportProject, deleteProject, cancelRun, armWake,
+    ready, fs, loadJob, saveJob, modal, newProjectForm, dumpForm, showLog, exportProject, cleanStages, deleteProject, cancelRun, armWake,
     isRunning: (n) => !!(running && (!n || running.name === n)),
     getJobs: () => jobs,
     statusText,
