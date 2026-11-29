@@ -1034,7 +1034,10 @@ function initTools() {
   updateBaitBtn();
   autoHint = el('div', { class: 'hint2 autohint' });
   quietBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🌙', title: 'Jam tenang', 'aria-label': 'Atur jam tenang', onclick: openQuietEditor });
-  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn);
+  // 🧩 = pasang file skill ke semua akun (popup ada di skillpush.js)
+  const skillBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🧩', title: 'Pasang skill ke semua akun', 'aria-label': 'Pasang skill ke semua akun',
+    onclick: () => { if (window.SkillPush && window.SkillPush.open) window.SkillPush.open(); else toast('Fitur pasang skill belum termuat. Pasang APK terbaru.'); } });
+  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn, skillBtn);
   s.after(tools);
   tools.after(autoHint);
   // Petunjuk cek pertama: teks tanpa latar + panah ke tombol Cek akun. Hilang selamanya setelah cek pertama selesai.
