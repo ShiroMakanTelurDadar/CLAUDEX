@@ -31,6 +31,8 @@
   // ---------- File ----------
   const fs = {
     async write(path, content, append) { await g().projWrite({ path, content, append: !!append }); },
+    // Tulis data biner (zip) per potongan base64
+    async writeB64(path, b64, append) { await g().projWrite({ path, content: b64, b64: true, append: !!append }); },
     async read(path) { const r = await g().projRead({ path }); return r && r.exists ? r.content : null; },
     async list(path) { const r = await g().projList({ path }); return (r && r.items) || []; },
     async dirs(path) { const r = await g().projList({ path, dirs: true }); return (r && r.items) || []; },
@@ -149,7 +151,12 @@
     return out;
   }
   // Lampiran yang diunggah ke chat tahap ini (path relatif terhadap Projects). Tahap N>1: hanya zip tahap sebelumnya. Tahap 1: zip dari In/.
+  async function inZips(name) {
+    return (await fs.list(jp(name, 'In'))).filter((f) => /\.zip$/i.test(f.path)).slice(0, RC.MAX_ATTACH);
+  }
   async function attachmentsFor(job, cur) {
+    // Permintaan rencana: zip dari pemilik proyek ikut dilampirkan supaya rencana dibuat berdasarkan isinya
+    if (cur.kind === 'plan') return (await inZips(job.name)).map((f) => jp(job.name, 'In/' + f.path));
     if (cur.kind !== 'step') return [];
     if (cur.index > 0) return [jp(job.name, 'Out/' + job.plan.steps[cur.index - 1].zip)];
     const ins = (await fs.list(jp(job.name, 'In'))).filter((f) => /\.zip$/i.test(f.path)).slice(0, RC.MAX_ATTACH);
@@ -158,7 +165,12 @@
   function hintFor(job) { return RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
   async function promptFor(job, cur) {
-    if (cur.kind === 'plan') return RC.buildPlanPrompt(await fs.read(jp(job.name, 'In/brief.md')) || '', await readInFiles(job.name), { maxSteps: maxStages(), hint: hintFor(job) });
+    if (cur.kind === 'plan') {
+      let brief = await fs.read(jp(job.name, 'In/brief.md')) || '';
+      const zs = await inZips(job.name);
+      if (zs.length) brief += `\n\n[Lampiran dari pemilik proyek: ${zs.map((f) => f.path).join(', ')}. Buka zip itu dan pelajari isinya sebelum membuat rencana.]`;
+      return RC.buildPlanPrompt(brief, await readInFiles(job.name), { maxSteps: maxStages(), hint: hintFor(job) });
+    }
     if (cur.kind === 'split') return RC.buildSplitPrompt(job.plan, cur.index, job.split && job.split.why, Math.max(2, Math.min(5, maxStages() - job.plan.steps.length + 1)));
     return RC.buildStepPrompt({
       plan: job.plan, step: cur.step, index: cur.index, inFiles: await readInFiles(job.name), hint: hintFor(job),
@@ -338,6 +350,7 @@
   }
 
   // Pindahkan zip hasil dari _incoming ke Out/<zip tahap>. Hanya yang benar-benar zip (awalan PK) dan tidak kosong yang diterima.
+  const ZIP_WARN = 24 * 1024 * 1024;
   async function takeZip(job, step, res) {
     const dl = (Array.isArray(res.downloads) ? res.downloads : []).filter((d) => d && d.zip && d.size > 100);
     if (!dl.length) return false;
@@ -346,6 +359,7 @@
     await g().projMove({ from: pick.path, to: jp(job.name, 'Out/' + step.zip) });
     for (const d of dl) if (d !== pick) await fs.del(d.path).catch(() => {});
     await logEv(job.name, 'zip', { zip: step.zip, from: pick.name, size: pick.size });
+    job.lastZipSize = pick.size || 0;
     return true;
   }
 
@@ -459,6 +473,11 @@
       countDone(job, a);
       await writeProgress(job);
       await logEv(name, 'step-done', { tag, account: a.name, ms: st.ms || 0 });
+      // Zip besar: hanya peringatan (jangan menghentikan proyek di tengah jalan)
+      if ((job.lastZipSize || 0) > ZIP_WARN) {
+        await logEv(name, 'zip-big', { tag, size: job.lastZipSize });
+        toast(`Zip ${cur.step.zip} ${Math.round(job.lastZipSize / 1048576)} MB, mendekati batas 30 MB unggah. Proyek tetap lanjut.`, 6000);
+      }
       return 'next';
     }
 
