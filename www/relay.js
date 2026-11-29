@@ -574,14 +574,15 @@
     return job;
   }
 
+  // Hanya hasil akhir (zip tahap terakhir) yang boleh diunduh ke perangkat; zip tahap lain tetap di dalam aplikasi.
   async function exportProject(name) {
-    const files = await fs.list(jp(name, 'Out'));
-    if (!files.length) { toast('Belum ada file hasil untuk diekspor.'); return; }
-    let n = 0;
-    for (const f of files) {
-      try { await g().projExport({ path: jp(name, 'Out/' + f.path), name: `${name}__${f.path.replace(/\//g, '__')}` }); n++; } catch (_) {}
-    }
-    toast(`${n} file hasil disalin ke folder Download.`, 6000);
+    const j = await loadJob(name);
+    const last = j && j.status === 'done' && j.plan && j.plan.steps.length ? j.plan.steps[j.plan.steps.length - 1].zip : '';
+    if (!last) { toast('Hasil akhir belum ada. Tombol unduh aktif setelah proyek selesai.'); return; }
+    try {
+      const res = await g().projExport({ path: jp(name, 'Out/' + last), name: `${name}__${last.replace(/\//g, '__')}` });
+      toast('Hasil akhir tersimpan di ' + ((res && res.where) || 'folder Download'), 6000);
+    } catch (e) { toast('Gagal menyimpan hasil akhir: ' + ((e && e.message) || e), 8000); }
   }
 
   // Saat proyek baru dibuat: tawarkan menghapus file hasil proyek lama (hanya proyek yang sudah selesai atau berhenti, tidak yang sedang jalan).
@@ -734,7 +735,7 @@
     if (!isRun && j.status === 'waiting_manual') btns.push(el('button', { type: 'button', class: 'btn sm rb', text: '📥 Ambil hasil', onclick: () => collectManual(j.name) }));
     btns.push(
       el('button', { type: 'button', class: 'btn-g rb', text: '📄 Log', onclick: () => showLog(j.name) }),
-      el('button', { type: 'button', class: 'btn-g rb', text: '⬇ Hasil', onclick: () => exportProject(j.name) }),
+      ...(j.status === 'done' ? [el('button', { type: 'button', class: 'btn sm rb', text: '⬇ Hasil akhir', onclick: () => exportProject(j.name) })] : []),
       el('button', { type: 'button', class: 'btn-g rb', text: '🗑', 'aria-label': 'Hapus proyek', onclick: () => deleteProject(j.name) }),
     );
     return el('div', { class: `ritem ${j.status === 'failed' ? 'bad' : ''}` },
