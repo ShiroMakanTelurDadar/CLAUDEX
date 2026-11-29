@@ -102,6 +102,7 @@ public class MainActivity extends BridgeActivity {
 
         @Override
         public void load() {
+            try { keepWebViewRunning(); } catch (Throwable ignored) { }
             sInstance = this;
             GeckoActivity.sHost = new WeakReference<>(getActivity());
         }
@@ -117,7 +118,6 @@ public class MainActivity extends BridgeActivity {
         protected void handleOnPause() {
             super.handleOnPause();
             GeckoActivity.sHostVisible = false;
-            try { GeckoActivity.moveHiddenToOverlay(getContext().getApplicationContext()); } catch (Throwable ignored) { }
             keepWebViewRunning();
         }
 
@@ -131,7 +131,11 @@ public class MainActivity extends BridgeActivity {
         private void keepWebViewRunning() {
             try {
                 android.webkit.WebView w = getBridge().getWebView();
-                if (w != null) { w.onResume(); w.resumeTimers(); }
+                if (w != null) {
+                    w.onResume();
+                    w.resumeTimers();
+                    if (Build.VERSION.SDK_INT >= 26) w.setRendererPriorityPolicy(android.webkit.WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                }
             } catch (Throwable ignored) { }
         }
 
@@ -1219,6 +1223,12 @@ public class MainActivity extends BridgeActivity {
         // jendela overlay hampir transparan (butuh izin "Tampil di atas aplikasi lain").
         private static void attachHidden(GeckoSession s, Context ctx) {
             sViewKind = "none";
+            // Jendela overlay diutamakan sejak awal (selama izin ada) supaya sesi tidak perlu dipindah saat aplikasi ditinggalkan.
+            // Overlay hanya 2 px di tepi layar dan tidak menangkap sentuhan.
+            if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)) {
+                attachOverlay(s, ctx);
+                if (!"none".equals(sViewKind)) return;
+            }
             try {
                 Activity act = sHost == null ? null : sHost.get();
                 if (act != null && !act.isFinishing() && sHostVisible) {
