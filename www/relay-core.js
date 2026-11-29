@@ -183,7 +183,8 @@
         ? `- Lampiran chat ini: \`${prevZip}\` = isi proyek sampai tahap sebelumnya. Ekstrak dulu ke folder kerja, lanjutkan dari situ, jangan menulis ulang dari nol.`
         : '- Ini tahap pertama: mulai dari kosong (kecuali ada lampiran dari pemilik proyek).',
       `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH proyek sampai tahap ini (kumulatif), dengan struktur folder proyek di akar zip.`,
-      '- Jangan masukkan: node_modules, out/, dist/, build/, file video, dan model biner (.glb .pmx .vrm .fbx). Usahakan zip di bawah 25 MB.',
+      '- Jangan masukkan ke zip: node_modules, out/, dist/, build/, .git/, video (.mp4 .mov .webm), model biner (.glb .fbx .pmx .vrm .obj), .wasm, .psd, dan file teks/kode di atas 2 MB. Gambar dan audio BOLEH ikut zip asal kecil (maksimal 1 MB per file dan total zip di bawah 22 MB); yang lebih besar jangan dimasukkan, cukup rujuk lewat path-nya (mis. `public/...`), pemilik proyek menyimpannya sendiri.',
+      '- Tulis/perbarui `ASSETS.md` di akar zip: daftar aset yang dirujuk kode tetapi tidak ikut zip (path, jenis, fungsi). Zip harus di bawah 25 MB.',
       `- Setelah zip jadi, tampilkan sebagai file yang bisa diunduh (present_files) dan jangan menulis zip lain.`,
       '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): keputusan penting dan hal yang perlu diketahui tahap berikutnya.',
     ].join('\n');
