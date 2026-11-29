@@ -7,8 +7,8 @@
   const R = () => window.Relay;
   const g = () => (typeof P !== 'undefined' && P.GeckoBrowser) || null;
   const SKILL_DIR = '_skill';
-  // Halaman Skills: alamat baru dulu, lalu halaman pengaturan lama. Berpindah alamat hanya kalau tombol unggah tidak ditemukan.
-  const SKILL_URLS = ['https://claude.ai/customize/skills', 'https://claude.ai/settings/capabilities'];
+  // Halaman Plugins (Add > Upload plugin). Daftar dibuat larik supaya alamat cadangan mudah ditambah.
+  const SKILL_URLS = ['https://claude.ai/plugins'];
   const TIMEOUT = 150000;
   let busy = false, cancelReq = false;
 
@@ -54,12 +54,15 @@
     const outEl = el('pre', { class: 'rlog', text: 'Pilih file .skill, pilih akun, lalu Pasang. Akun diproses satu per satu di belakang layar.' });
     const nameEl = el('div', { class: 'hint2', text: '' });
     let chosen = null;
+    const okSet = new Set();   // akun yang sudah terpasang di sesi popup ini (tidak diulang)
+    const describe = () => { nameEl.textContent = chosen ? `${chosen.name} · ${(chosen.size / 1048576).toFixed(1)} MB · nama skill: ${RC.skillNameFromFile(chosen.name) || '?'}` : 'Belum ada file. File disimpan sementara dan dihapus otomatis setelah semua akun terpasang.'; };
+    const dropFile = async () => { if (chosen) await R().fs.del(chosen.path).catch(() => {}); chosen = null; describe(); };
     const fileIn = el('input', { type: 'file', accept: '.skill,.zip,application/zip', hidden: true, onchange: async (e) => {
       const f = (e.target.files || [])[0]; e.target.value = '';
       if (!f) return;
       if (f.size > 30 * 1024 * 1024) { toast('File lebih dari 30 MB, batas unggah claude.ai.', 5000); return; }
       nameEl.textContent = 'Menyimpan ' + f.name + '...';
-      try { chosen = await saveFile(f); nameEl.textContent = `${chosen.name} · ${(chosen.size / 1048576).toFixed(1)} MB · nama skill: ${RC.skillNameFromFile(chosen.name) || '?'}`; }
+      try { if (chosen && chosen.name !== f.name) await dropFile(); chosen = await saveFile(f); okSet.clear(); describe(); }
       catch (err) { chosen = null; nameEl.textContent = 'Gagal menyimpan: ' + ((err && err.message) || err); }
     } });
     let pool = accounts.filter((a) => !(a.check && a.check.state === 'loggedout')).map((a) => a.id);
@@ -73,12 +76,17 @@
     paint();
     const forceCb = el('input', { type: 'checkbox' }); forceCb.checked = true;
     const startB = el('button', { type: 'button', class: 'btn sm rb', text: 'Pasang' });
+    describe();
+    R().fs.list(SKILL_DIR).then((l) => { const f = (l || []).find((x) => /\.(skill|zip)$/i.test(x.path)); if (f && !chosen) { chosen = { path: SKILL_DIR + '/' + f.path, name: f.path, size: f.size || 0 }; describe(); } }).catch(() => {});
     const m = R().modal(
       el('b', { text: '🧩 Pasang skill ke akun' }),
-      el('button', { type: 'button', class: 'btn-g rb', text: 'Pilih file .skill', onclick: () => fileIn.click() }), fileIn, nameEl,
+      el('div', { class: 'rbtns' },
+        el('button', { type: 'button', class: 'btn-g rb', text: 'Pilih file .skill', onclick: () => fileIn.click() }),
+        el('button', { type: 'button', class: 'btn-g rb', text: 'Buang file', onclick: async () => { if (busy) return; await dropFile(); okSet.clear(); toast('File sementara dihapus.'); } }),
+      ), fileIn, nameEl,
       el('div', { class: 'hint2', text: 'Akun yang dipakai (belum login dilewati):' }), poolEl,
       el('label', { class: 'hint2' }, forceCb, ' Coba timpa kalau skill sudah ada (untuk naik versi)'),
-      el('div', { class: 'hint2', text: 'Skill butuh Code execution menyala di tiap akun. Itu tidak diubah aplikasi.' }),
+      el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins > Add > Upload plugin. Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi).' }),
       outEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => { cancelReq = true; try { const G = g(); G && G.cancelCheck && G.cancelCheck(); } catch (_) {} m.remove(); } }),
@@ -88,8 +96,8 @@
     startB.onclick = async () => {
       if (busy) { cancelReq = true; startB.textContent = 'Membatalkan...'; try { const G = g(); G && G.cancelCheck && G.cancelCheck(); } catch (_) {} return; }
       if (!chosen) { toast('Pilih file .skill dulu.'); return; }
-      const list = accounts.filter((a) => pool.includes(a.id));
-      if (!list.length) { toast('Pilih minimal satu akun.'); return; }
+      const list = accounts.filter((a) => pool.includes(a.id) && !okSet.has(a.id));
+      if (!list.length) { toast(pool.length ? 'Semua akun terpilih sudah terpasang.' : 'Pilih minimal satu akun.'); return; }
       if (typeof checking !== 'undefined' && checking) { toast('Sedang mengecek akun, tunggu sebentar.'); return; }
       if (R().isRunning && R().isRunning()) { toast('Ada proyek estafet yang berjalan. Tunggu atau hentikan dulu.', 5000); return; }
       const skillName = RC.skillNameFromFile(chosen.name) || 'shirovideo';
@@ -103,12 +111,14 @@
           lines.push(`(${i + 1}/${list.length}) ${shortName(a.name)} ...`); show();
           const r = await installOne(a, chosen, skillName, forceCb.checked);
           lines[lines.length - 1] = `(${i + 1}/${list.length}) ${shortName(a.name)}: ${r.label}${r.detail ? ' · ' + r.detail : ''}`;
+          if (r.ok) okSet.add(a.id);
           if (!r.ok && r.cards) lines.push('   ' + String(r.cards).slice(0, 260));
           show();
           if (r.kind === 'busy') { lines.push('Sesi tersembunyi sedang dipakai. Berhenti.'); break; }
         }
-        const okN = lines.filter((l) => /: (terpasang|sudah ada)/.test(l)).length;
-        lines.push('', `Selesai: ${okN}/${list.length} akun tercatat terpasang. Akun gagal: buka Pengaturan > Skills di akun itu dan pasang manual, atau coba lagi.`);
+        const allOk = accounts.filter((a) => pool.includes(a.id)).every((a) => okSet.has(a.id));
+        if (allOk && !cancelReq) { await dropFile(); lines.push('', 'Semua akun terpasang. File sementara dihapus dari penyimpanan aplikasi.'); }
+        else lines.push('', `Terpasang ${okSet.size}/${pool.length} akun. File sementara disimpan supaya bisa diulang untuk akun yang gagal (ketuk Pasang lagi), atau pasang manual lewat Plugins > Add > Upload plugin.`);
         show();
       } finally { busy = false; checking = false; startB.textContent = 'Pasang'; }
     };
