@@ -458,8 +458,28 @@
     return lines.join('\n');
   }
 
+  // ---------- Pasang skill ke akun ----------
+  // "shirovideo-v2.4.skill" -> "shirovideo" (nama skill = nama file tanpa akhiran versi dan ekstensi)
+  function skillNameFromFile(name) {
+    const n = String(name || '').split('/').pop().replace(/\.(skill|zip)$/i, '').replace(/[-_ ]?v?\d+(\.\d+)*$/i, '');
+    return n.toLowerCase();
+  }
+  // Hasil G.bait mode "skill" -> { kind: ok|has|loggedout|busy|fail, label, detail, retryUrl }
+  // retryUrl = tombol unggah tidak ditemukan di halaman ini, coba alamat Skills yang lain.
+  function skillVerdict(res) {
+    const r = res || {};
+    if (r.error === 'busy') return { kind: 'busy', label: 'sesi tersembunyi sibuk', detail: '', retryUrl: false };
+    if (r.error) return { kind: 'fail', label: 'gagal', detail: String(r.error).slice(0, 120), retryUrl: false };
+    const st = r.state || 'fail';
+    const tx = String(r.text || '');
+    if (st === 'skill-ok') return { kind: 'ok', label: 'terpasang', detail: tx.slice(0, 100), retryUrl: false };
+    if (st === 'skill-has') return { kind: 'has', label: 'sudah ada', detail: '', retryUrl: false };
+    if (st === 'loggedout') return { kind: 'loggedout', label: 'belum login', detail: '', retryUrl: false };
+    return { kind: 'fail', label: 'gagal', detail: tx.replace(/^why:/, '').slice(0, 140), retryUrl: /why:skill-no-upload/.test(tx) };
+  }
+
   const api = {
-    SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
+    skillNameFromFile, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
     buildProgress, pickAccount, measure, budgetHint, shouldStopStage, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
