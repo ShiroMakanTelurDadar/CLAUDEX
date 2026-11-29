@@ -314,6 +314,11 @@
         });
       } catch (e) { res = { state: 'fail', text: 'why:error ' + ((e && e.message) || e) }; }
       res.ms = Date.now() - t0;
+      try {
+        // Jeda di luar sesi halaman: lagMulai = dari perintah dikirim sampai halaman mulai, lagHasil = dari halaman selesai sampai hasil diterima JS (detik)
+        const m = /t0=(\d+); t1=(\d+)/.exec(String(res.diag || ''));
+        if (m) { res.lagStart = Math.round((+m[1] - t0) / 1000); res.lagEnd = Math.round((Date.now() - +m[2]) / 1000); }
+      } catch (_) {}
       if (res.error === 'cancel' || run.cancel) break;
       if (res.error === 'busy') {
         job.status = 'queued'; job.error = 'Sesi tersembunyi sedang dipakai proses lain. Coba lagi sebentar.';
@@ -380,7 +385,7 @@
     if (text) { await fs.write(jp(name, `State/raw/${tag}-${job.seq}.md`), text); job.raw.push(`State/raw/${tag}-${job.seq}.md`); }
     if (res.data) { await fs.write(jp(name, `State/raw/${tag}-${job.seq}.json`), res.data); job.raw.push(`State/raw/${tag}-${job.seq}.json`); }
     while (job.raw.length > RAW_KEEP * 2) await fs.del(jp(name, job.raw.shift())).catch(() => {});
-    await logEv(name, 'result', { tag, account: a.name, ms: res.ms || 0, state, sent: !!res.sent, chars: text.length, dl: (res.downloads || []).length, timedOut: !!res.timedOut, why, cards: String(res.cards || '').slice(0, 300), diag: String(res.diag || '').slice(0, 1400) });
+    await logEv(name, 'result', { tag, account: a.name, ms: res.ms || 0, lagMulai: res.lagStart, lagHasil: res.lagEnd, state, sent: !!res.sent, chars: text.length, dl: (res.downloads || []).length, timedOut: !!res.timedOut, why, cards: String(res.cards || '').slice(0, 300), diag: String(res.diag || '').slice(0, 1400) });
 
     if (state === 'loggedout') {
       skip.add(a.id);
