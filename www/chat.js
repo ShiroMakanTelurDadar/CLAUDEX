@@ -14,7 +14,8 @@
   const R = () => window.Relay || null;
   const rready = () => { const r = R(); return !!(r && r.ready && r.ready()); };
 
-  const MAX_FILE = 300 * 1024;    // byte: batas ukuran satu file input
+  const MAX_FILE = 300 * 1024;    // byte: batas ukuran satu file input teks
+  const MAX_ZIP = 30 * 1024 * 1024;   // byte: batas ukuran satu zip input (batas unggah claude.ai 30 MB per file)
   const LOG_SHOW = 150;           // jumlah catatan log terakhir yang ditampilkan di kolom chat
 
   // ---------- Keadaan ----------
@@ -188,6 +189,7 @@
   // Tulis teks hanya kalau berubah: menulis teks yang sama tetap memaksa hitung ulang tata letak
   const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 
+  let splitB = null;
   function renderHead() {
     if (!titleEl) return;
     syncJob();
@@ -199,6 +201,7 @@
     actBtn.setAttribute('aria-label', run ? 'Batalkan proyek' : 'Mulai / lanjutkan proyek');
     actBtn.classList.toggle('stop', run);
     moreBtn.disabled = !has;
+    if (splitB) { const ok = !!(job && job.split && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
     const locked = !!(job && job.plan);
     inputEl.disabled = locked;
     inputEl.placeholder = locked ? 'rencana sudah dibuat' : 'kolom chat (brief proyek)';
@@ -307,11 +310,105 @@
     }
   }
 
+  // ---- Saring zip input: buang aset berat (media, model biner, node_modules, dll) sebelum disimpan/dilampirkan ----
+  const HEAVY_RE = /\.(mp4|mov|webm|mkv|avi|psd|glb|fbx|pmx|vrm|obj|wasm)$/i;   // selalu dibuang: video, model biner, wasm
+  const MEDIA_RE = /\.(wav|mp3|ogg|flac|m4a|aac|png|jpe?g|gif|webp|bmp|svg)$/i;   // audio & gambar: boleh ikut, dengan batas
+  const MEDIA_MAX = 1536 * 1024;          // per file media (ukuran di dalam zip)
+  const ZIP_BUDGET = 22 * 1024 * 1024;    // total zip hasil saringan; media terbesar dibuang dulu kalau melebihi
+  const HEAVY_DIR_RE = /(^|\/)(node_modules|\.git|dist|build|out|__MACOSX)\//;
+  const HEAVY_SIZE = 2 * 1024 * 1024;   // file apapun di atas ini ikut dibuang
+
+  // Baca daftar isi zip lalu tulis zip baru berisi entri yang dipertahankan. Entri disalin mentah (tanpa dekompresi).
+  // Mengembalikan null kalau tidak ada yang dibuang atau zip tidak bisa dibaca (zip64, rusak): pakai zip asli.
+  function filterZip(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) { if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; } }
+    if (e < 0) return null;
+    const total = dv.getUint16(e + 10, true), cdSize = dv.getUint32(e + 12, true), cdOff = dv.getUint32(e + 16, true);
+    if (total === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) return null;
+    const dec = new TextDecoder();
+    const ents = [];
+    let p = cdOff;
+    for (let k = 0; k < total; k++) {
+      if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) return null;
+      const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      ents.push({ cd: p, cdLen: 46 + nl + xl + cl, off: dv.getUint32(p + 42, true), usize: dv.getUint32(p + 24, true), name: dec.decode(u8.subarray(p + 46, p + 46 + nl)) });
+      p += 46 + nl + xl + cl;
+    }
+    // Ujung data tiap entri = awal entri berikutnya (menangani data descriptor)
+    const offs = ents.map((x) => x.off).sort((a, b) => a - b);
+    for (const x of ents) { const i = offs.indexOf(x.off); x.end = i + 1 < offs.length ? offs[i + 1] : cdOff; }
+    const keep = [], dropped = [];
+    for (const x of ents) {
+      const dir = /\/$/.test(x.name);
+      const media = MEDIA_RE.test(x.name);
+      const heavy = !dir && (HEAVY_RE.test(x.name) || HEAVY_DIR_RE.test(x.name) || (media ? (x.end - x.off) > MEDIA_MAX : x.usize > HEAVY_SIZE));
+      (heavy ? dropped : keep).push(x);
+    }
+    // Anggaran total: kalau masih melebihi, buang media terbesar dulu
+    let tot = keep.reduce((a, x) => a + (x.end - x.off), 0);
+    if (tot > ZIP_BUDGET) {
+      const med = keep.filter((x) => MEDIA_RE.test(x.name)).sort((a, b) => (b.end - b.off) - (a.end - a.off));
+      for (const x of med) { if (tot <= ZIP_BUDGET) break; tot -= x.end - x.off; keep.splice(keep.indexOf(x), 1); dropped.push(x); }
+    }
+    if (!dropped.length) return null;
+    let size = 22;
+    for (const x of keep) size += (x.end - x.off) + x.cdLen;
+    const out = new Uint8Array(size);
+    const odv = new DataView(out.buffer);
+    let w = 0;
+    const newOff = [];
+    for (const x of keep) { newOff.push(w); out.set(u8.subarray(x.off, x.end), w); w += x.end - x.off; }
+    const cdStart = w;
+    keep.forEach((x, i) => { out.set(u8.subarray(x.cd, x.cd + x.cdLen), w); odv.setUint32(w + 42, newOff[i], true); w += x.cdLen; });
+    odv.setUint32(w, 0x06054b50, true);
+    odv.setUint16(w + 8, keep.length, true); odv.setUint16(w + 10, keep.length, true);
+    odv.setUint32(w + 12, w - cdStart, true); odv.setUint32(w + 16, cdStart, true);
+    return { data: out, dropped: dropped.map((x) => ({ name: x.name, size: x.usize })), kept: keep.length };
+  }
+
+  async function writeBytes(path, u8) {
+    const fs = R().fs;
+    const CH = 3 * 128 * 1024;   // 384 KB per potongan (kelipatan 3 byte, supaya base64 tiap potongan tidak berpadding)
+    for (let off = 0; off < u8.length; off += CH) {
+      const buf = u8.subarray(off, off + CH);
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      await fs.writeB64(path, btoa(bin), off > 0);
+    }
+  }
+
+  // Zip input: aset berat dibuang, sisanya disimpan di In/ lalu dilampirkan ke chat saat rencana dan tahap 1
+  async function addZip(f) {
+    const fs = R().fs;
+    if (f.size > MAX_ZIP) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_ZIP / 1048576)} MB).`); return false; }
+    let u8;
+    try { u8 = new Uint8Array(await f.arrayBuffer()); } catch (e) { toast(`Gagal membaca "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
+    if (u8[0] !== 0x50 || u8[1] !== 0x4b) { toast(`"${f.name}" bukan file zip yang valid.`); return false; }
+    const safe = (RC && RC.safePath ? RC.safePath(f.name) : f.name) || f.name.replace(/[^\w.-]/g, '_');
+    let fl = null;
+    try { fl = filterZip(u8); } catch (_) { fl = null; }
+    try {
+      await writeBytes(jp('In/' + safe), fl ? fl.data : u8);
+      if (fl) {
+        const lines = fl.dropped.slice(0, 300).map((d) => `- ${d.name} (${Math.round(d.size / 1024)} KB)`);
+        const note = `# Aset yang dibuang dari ${safe}\n\nFile berikut ADA di proyek asli tetapi tidak ikut zip (terlalu berat untuk dilampirkan). Kode boleh merujuknya lewat path ini; jangan dibuat ulang dan jangan dimasukkan ke zip hasil.\n\n${lines.join('\n')}${fl.dropped.length > 300 ? `\n- ...dan ${fl.dropped.length - 300} file lain` : ''}\n`;
+        await fs.write(jp('In/ASSETS_' + safe.replace(/\.zip$/i, '') + '.md'), note);
+        toast(`"${f.name}": ${fl.dropped.length} aset berat dibuang, ${Math.round(f.size / 1024)} KB jadi ${Math.round(fl.data.length / 1024)} KB.`, 5000);
+      }
+    } catch (e) { toast(`Gagal menyimpan "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
+    const nz = (await fs.list(jp('In'))).filter((x) => /\.zip$/i.test(x.path)).length;
+    if (nz > RC.MAX_ATTACH) toast(`Ada ${nz} zip input. Hanya ${RC.MAX_ATTACH} pertama yang dilampirkan ke chat.`, 5000);
+    return true;
+  }
+
   async function addInput(files) {
     if (!curName) { toast('Buat atau pilih proyek dulu.'); return; }
     const fs = R().fs;
     let n = 0;
     for (const f of files) {
+      if (/\.zip$/i.test(f.name)) { if (await addZip(f)) n++; continue; }
       if (f.size > MAX_FILE) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_FILE / 1024)} KB).`); continue; }
       let t = '';
       try { t = await f.text(); } catch (_) { t = ''; }
@@ -602,7 +699,7 @@
     const checkB = el('button', { type: 'button', class: 'tbtn primary chbtn', text: '⟳ Cek akun', 'aria-label': 'Cek semua akun', onclick: () => { if (busy()) toast('Sedang mengecek akun, tunggu sebentar.'); else { toast('Mengecek semua akun...'); checkAll(); } } });
     const baitB = holdBtn('🎣 Pancing akun', 'Tahan 1 detik: pancing semua akun sekarang, lalu cek', () => { if (busy()) toast('Sedang mengecek akun, tunggu sebentar.'); else { toast('Memancing semua akun...'); baitNow(); } });
 
-    fileIn = el('input', { type: 'file', multiple: 'multiple', accept: 'text/*,.md,.json,.js,.ts,.tsx,.jsx,.py,.java,.kt,.html,.css,.csv,.xml,.yml,.yaml,.txt,.sh,.sql,.c,.cpp,.h,.go,.rs,.php,.rb', hidden: true, onchange: async (e) => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) await addInput(fl); } });
+    fileIn = el('input', { type: 'file', multiple: 'multiple', accept: 'text/*,.zip,application/zip,.md,.json,.js,.ts,.tsx,.jsx,.py,.java,.kt,.html,.css,.csv,.xml,.yml,.yaml,.txt,.sh,.sql,.c,.cpp,.h,.go,.rs,.php,.rb', hidden: true, onchange: async (e) => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) await addInput(fl); } });
     inEl = el('div', { class: 'cflist' });
     outEl = el('div', { class: 'cflist' });
     accEl = el('div', { class: 'cflist caccs' });
@@ -634,8 +731,9 @@
       msgsEl,
       el('div', { class: 'cbar' }, inputEl, sendBtn));
 
+    splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: () => { if (curName) R().splitStage(curName); } });
     const side = el('aside', { class: 'cside', 'aria-label': 'Panel' },
-      checkB, baitB,
+      checkB, baitB, splitB,
       el('div', { class: 'cpanel' },
         el('div', { class: 'cptitle' }, el('span', { text: 'Input file' }), el('button', { type: 'button', class: 'cfbtn add', text: '＋', 'aria-label': 'Tambah file input', onclick: () => { if (!curName) toast('Buat atau pilih proyek dulu.'); else fileIn.click(); } })),
         inEl),
