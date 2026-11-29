@@ -124,14 +124,5 @@
     };
   }
 
-  function mount() {
-    const row = document.querySelector('.rdrawer .rbtns');
-    if (!row) return false;
-    if (document.getElementById('skillPushBtn')) return true;
-    row.append(el('button', { id: 'skillPushBtn', type: 'button', class: 'btn-g rb', text: '🧩 Pasang skill', onclick: open }));
-    return true;
-  }
-  let n = 0;
-  const t = setInterval(() => { if (mount() || ++n > 60) clearInterval(t); }, 500);
   window.SkillPush = { open, installOne, saveFile };
 })();
