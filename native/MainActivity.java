@@ -441,7 +441,8 @@ public class MainActivity extends BridgeActivity {
             call.resolve();
         }
 
-        // Salin satu file proyek ke folder Download (Android 10+ tanpa izin tambahan) supaya bisa dibuka aplikasi lain
+        // Salin satu file proyek ke folder Download (Android 10+ tanpa izin tambahan) supaya bisa dibuka aplikasi lain.
+        // Disalin per potongan (file besar tidak dimuat utuh ke memori). Hasil: where, uri (content://), size, mime.
         @PluginMethod
         public void projExport(PluginCall call) {
             try {
@@ -451,7 +452,6 @@ public class MainActivity extends BridgeActivity {
                 String ext = name.lastIndexOf('.') >= 0 ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
                 String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                 if (mime == null) mime = "application/octet-stream";
-                byte[] data = readAll(f);
                 JSObject r = new JSObject();
                 if (Build.VERSION.SDK_INT >= 29) {
                     ContentResolver cr = getContext().getContentResolver();
@@ -463,20 +463,75 @@ public class MainActivity extends BridgeActivity {
                     if (uri == null) { call.reject("Tidak bisa membuat file"); return; }
                     OutputStream os = cr.openOutputStream(uri);
                     if (os == null) { call.reject("Tidak bisa menulis file"); return; }
-                    try { os.write(data); } finally { os.close(); }
+                    copyStream(f, os);
                     r.put("where", "Download/" + name);
+                    r.put("uri", uri.toString());
                 } else {
                     File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
                     if (dir == null) { call.reject("Penyimpanan tidak tersedia"); return; }
                     if (!dir.exists()) dir.mkdirs();
                     File out = new File(dir, name);
-                    FileOutputStream os = new FileOutputStream(out);
-                    try { os.write(data); } finally { os.close(); }
+                    copyStream(f, new FileOutputStream(out));
                     r.put("where", out.getAbsolutePath());
                 }
+                r.put("size", f.length());
+                r.put("mime", mime);
                 call.resolve(r);
             } catch (Exception e) {
                 call.reject("projExport gagal: " + e.getMessage());
+            }
+        }
+
+        private static void copyStream(File src, OutputStream os) throws Exception {
+            java.io.FileInputStream in = new java.io.FileInputStream(src);
+            try {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                os.flush();
+            } finally {
+                try { in.close(); } catch (Exception ignore) {}
+                os.close();
+            }
+        }
+
+        // Buka file hasil unduhan dengan aplikasi lain (mode "view") atau bagikan (mode "send"). uri = content:// dari projExport.
+        @PluginMethod
+        public void openExported(PluginCall call) {
+            try {
+                String u = call.getString("uri", "");
+                if (u == null || u.isEmpty()) { call.reject("uri kosong"); return; }
+                String mime = call.getString("mime", "*/*");
+                boolean send = "send".equals(call.getString("mode", "view"));
+                Uri uri = Uri.parse(u);
+                Intent i;
+                if (send) {
+                    i = new Intent(Intent.ACTION_SEND);
+                    i.setType(mime);
+                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                    i = Intent.createChooser(i, "Bagikan file");
+                } else {
+                    i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(uri, mime);
+                }
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Tidak ada aplikasi untuk membuka file ini: " + e.getMessage());
+            }
+        }
+
+        // Buka aplikasi pengelola file pada folder Download
+        @PluginMethod
+        public void openDownloads(PluginCall call) {
+            try {
+                Intent i = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Tidak bisa membuka folder Download: " + e.getMessage());
             }
         }
 
