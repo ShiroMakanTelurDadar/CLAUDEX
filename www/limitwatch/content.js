@@ -830,7 +830,11 @@
     if (isLoggedOut()) return { outcome: 'loggedout', text: '' };
     if (isChallenge()) return { outcome: 'fail', text: 'why:challenge ' + where() };
     await sleep(3000);   // daftar skill dimuat belakangan
-    const already = hasName();
+    // Halaman unggah langsung (/plugins/new/upload): tidak ada daftar skill, jadi "sudah ada" tidak bisa dicek dari teks halaman,
+    // dan nama file yang dipilih ikut tampil di halaman (jangan dianggap tanda sukses).
+    const isUploadPath = () => /\/plugins\/new\/upload/i.test(location.pathname);
+    const onUploadPage = isUploadPath();
+    const already = onUploadPage ? false : hasName();
     if (already && !force) return { outcome: 'skill-has', text: 'sudah terpasang' };
 
     const files = await readUploadFiles(help.uploads || []);
@@ -841,8 +845,27 @@
     // buka panel samping (tombol kiri atas) lalu pilih Plugins. Kalau input file tidak pernah muncul, file dijatuhkan seperti drag and drop.
     const uploadItem = () => clickable().find((x) => /upload (a )?(plugin|skill)|unggah (plugin|skill)/i.test(labelTxt(x)));
     const addBtn = () => clickable().find((x) => /^add\b/i.test(labelTxt(x)) && !/connector|marketplace/i.test(labelTxt(x)));
-    let input = document.querySelector('input[type="file"]');
-    for (let i = 0; i < 4 && !input; i++) {
+    // Jatuhkan file seperti drag and drop ke kotak unggah
+    const dropOn = (tg) => {
+      const dt0 = new DataTransfer();
+      for (const f of files) dt0.items.add(f);
+      for (const n of ['dragenter', 'dragover', 'drop']) {
+        let ev;
+        try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt0 }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt0; } catch (_2) {} }
+        tg.dispatchEvent(ev);
+      }
+    };
+    const zone = () => [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [aria-label*="drop" i], [aria-label*="upload" i], [role="presentation"]')].filter(vis)[0] || document.querySelector('main') || document.body;
+    const fileShown = () => pageText().includes(name) || [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(vis);
+    let dropped = false;
+    // Halaman /plugins/new/upload: kotak unggah sudah ada, jatuhkan file langsung. Kalau tidak ada tanda file diterima 4 detik, pakai input file.
+    if (onUploadPage) {
+      try { dropOn(zone()); dropped = true; } catch (_) {}
+      if (dropped && !(await waitFor(fileShown, 4000, 250))) dropped = false;
+    }
+    let input = dropped ? null : document.querySelector('input[type="file"]');
+    if (!input && onUploadPage && !dropped) input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
+    for (let i = 0; i < 4 && !input && !dropped; i++) {
       if (!uploadItem()) {
         const ab = addBtn();
         if (ab) { try { ab.click(); } catch (_) {} await sleep(900); }
@@ -857,21 +880,10 @@
       if (it) { try { it.click(); } catch (_) {} await sleep(900); }
       input = await waitFor(() => document.querySelector('input[type="file"]'), 3000, 250);
     }
-    let dropped = false;
-    if (!input) {
-      if (!uploadItem() && !addBtn()) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+    if (!input && !dropped) {
+      if (!uploadItem() && !addBtn() && !onUploadPage) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
       // Cadangan: jatuhkan file ke halaman
-      try {
-        const dt0 = new DataTransfer();
-        for (const f of files) dt0.items.add(f);
-        const tg = document.querySelector('main') || document.body;
-        for (const n of ['dragenter', 'dragover', 'drop']) {
-          let ev;
-          try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt0 }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt0; } catch (_2) {} }
-          tg.dispatchEvent(ev);
-        }
-        dropped = true;
-      } catch (_) {}
+      try { dropOn(zone()); dropped = true; } catch (_) {}
       if (!dropped) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
     }
 
@@ -902,8 +914,14 @@
         const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => /^(upload|install|add|confirm|save|continue|create|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)));
         if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
       }
+      // Halaman unggah (bukan dialog): tekan tombol kirim sekali setelah file terpasang. Tombol nonaktif dilewati.
+      if (onUploadPage && !dlg.length && clicked < 1 && Date.now() > end - 88000) {
+        const b = clickable().find((x) => /^(install|submit|confirm|continue|create|save|publish|upload|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)) && !/plugin|skill/i.test(labelTxt(x)) && !x.disabled && x.getAttribute('aria-disabled') !== 'true');
+        if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
+      }
       if (SKILL_OK_RE.test(alerts)) return { outcome: 'skill-ok', text: alerts.slice(0, 120) };
-      if (!already && hasName() && !dlg.length) return { outcome: 'skill-ok', text: 'nama skill tampil di daftar' };
+      if (onUploadPage && !isUploadPath() && !dlg.length) return { outcome: 'skill-ok', text: 'halaman pindah setelah unggah: ' + location.pathname.slice(0, 40) };
+      if (!onUploadPage && !already && hasName() && !dlg.length) return { outcome: 'skill-ok', text: 'nama skill tampil di daftar' };
       if (already && sawDialog && !dlg.length) return { outcome: 'skill-ok', text: 'dialog selesai tanpa galat (belum bisa dipastikan versinya)' };
     }
     if (errTxt) return { outcome: 'fail', text: 'why:skill-error ' + errTxt, cards: diag() };
