@@ -230,7 +230,6 @@
       ),
       ...(curName ? [el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: '📄 Log', onclick: () => { m.remove(); r.showLog(curName); } }),
-        el('button', { type: 'button', class: 'btn-g rb', text: '⬇ Semua hasil', onclick: () => { m.remove(); r.exportProject(curName); } }),
         el('button', { type: 'button', class: 'btn-g rb', text: '🗑 Hapus', onclick: async () => { m.remove(); const n = curName; await r.deleteProject(n); const still = (r.getJobs() || []).some((j) => j.name === n); if (!still) closeChat(false); } }),
       )] : []),
       el('div', { class: 'rbtns' },
@@ -281,7 +280,6 @@
 
   function fileRow(f, kind) {
     const kids = [el('span', { class: 'cfname', text: f.path, title: f.path })];
-    if (kind === 'out') kids.push(el('button', { type: 'button', class: 'cfbtn', text: '⬇', 'aria-label': 'Salin ke Download', onclick: () => exportOne(f.path) }));
     kids.push(el('button', { type: 'button', class: 'cfbtn', text: '✕', 'aria-label': 'Hapus', onclick: () => delFile(kind, f.path) }));
     return el('div', { class: 'cfile' }, ...kids);
   }
@@ -297,7 +295,10 @@
         const fin = lastZip ? outFiles.find((f) => f.path === lastZip) : null;
         const rest = outFiles.filter((f) => f !== fin);
         const kids = [];
-        if (fin) { kids.push(el('div', { class: 'cfnone', text: '★ Hasil akhir' }), fileRow(fin, 'out')); }
+        if (fin) {
+          kids.push(el('div', { class: 'cfnone', text: '★ Hasil akhir' }), fileRow(fin, 'out'));
+          kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '⬇ Unduh hasil akhir ke perangkat', onclick: () => exportOne(fin.path) }));
+        }
         if (rest.length) {
           if (fin) {
             // Zip per tahap bisa dibuka/ditutup (awalnya tertutup); daftar baris hanya digambar saat terbuka
@@ -432,11 +433,32 @@
       const have = (await window.Relay.fs.list(jp('Out'))).some((f) => f.path === path);
       if (!have) throw new Error('file tidak ada');
       const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
-      if (x && x.projExport) {
-        const res = await x.projExport({ path: jp('Out/' + path), name: `${curName}__${path.replace(/\//g, '__')}` });
-        toast(res && res.where ? 'Disalin ke ' + res.where : 'File disalin ke folder Download.', 5000);
-      }
-    } catch (e) { toast('Gagal menyalin file: ' + ((e && e.message) || e)); }
+      if (!x || !x.projExport) throw new Error('fitur simpan hanya ada di aplikasi Android (bukan di browser)');
+      const res = await x.projExport({ path: jp('Out/' + path), name: `${curName}__${path.replace(/\//g, '__')}` });
+      toast('Tersimpan di ' + ((res && res.where) || 'folder Download'), 5000);
+      showSaved(res || {}, path);
+    } catch (e) { toast('Gagal menyimpan file: ' + ((e && e.message) || e), 8000); }
+  }
+
+  // Kotak setelah file tersimpan: lokasi + Buka / Bagikan / Folder Download
+  function showSaved(res, path) {
+    const r = R();
+    const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
+    if (!r || !x) return;
+    const kb = res.size ? (res.size >= 1048576 ? (res.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(res.size / 1024)) + ' KB') : '';
+    const act = (fn, label) => async () => { try { await fn(); } catch (e) { toast(label + ': ' + ((e && e.message) || e), 6000); } };
+    const m = r.modal(
+      el('b', { text: '✓ File tersimpan di perangkat' }),
+      el('div', { class: 'cfnone', text: `${res.where || 'Download'}${kb ? ' · ' + kb : ''}` }),
+      el('div', { class: 'rbtns' },
+        ...(res.uri && x.openExported ? [
+          el('button', { type: 'button', class: 'btn sm rb', text: 'Buka', onclick: act(() => x.openExported({ uri: res.uri, mime: res.mime || '*/*', mode: 'view' }), 'Buka') }),
+          el('button', { type: 'button', class: 'btn-g rb', text: 'Bagikan', onclick: act(() => x.openExported({ uri: res.uri, mime: res.mime || '*/*', mode: 'send' }), 'Bagikan') }),
+        ] : []),
+        ...(x.openDownloads ? [el('button', { type: 'button', class: 'btn-g rb', text: 'Folder Download', onclick: act(() => x.openDownloads(), 'Folder') })] : []),
+      ),
+      el('div', { class: 'rbtns' }, el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => m.remove() })),
+    );
   }
 
   // ---------- Panel kanan: list akun (pool proyek) ----------
