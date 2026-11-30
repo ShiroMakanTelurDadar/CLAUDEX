@@ -102,14 +102,17 @@
     const evs = [];
     for (const l of String(logTxt || '').split('\n')) { if (!l) continue; try { evs.push(JSON.parse(l)); } catch (_) {} }
     // Penanda perubahan: panjang log + status + jumlah balasan
-    const mark = `${curName}|${evs.length}|${job && job.status}|${job && job.seq}|${job && job.lastAccount}|${job && job.current}|${running() ? 1 : 0}`;
+    const mark = `${curName}|${evs.length}|${job && job.status}|${job && job.seq}|${job && job.lastAccount}|${job && job.current}|${running() ? 1 : 0}|${job && job.type}|${job && job.plan ? 1 : 0}`;
     if (mark === timeline) return null;
     pendingMark = mark;   // baru dianggap tampil setelah berhasil digambar (kalau galat, dicoba lagi di detik berikutnya)
 
     const kids = [];
-    if (brief) kids.push(bubble('user', brief));
+    // Jenis Doc, sebelum rencana dibuat: template menggantikan brief tertulis. Sesudahnya brief hasil template tampil sebagai gelembung biasa.
+    const docForm = !!(job && job.type === 'doc' && !job.plan && window.DocTpl);
+    if (docForm) kids.push(window.DocTpl.node(curName, job.form, { disabled: () => !!(job && job.plan) || running(), onChange: saveForm }));
+    else if (brief) kids.push(bubble('user', brief));
     if (job && job.plan) {
-      const lines = job.plan.steps.map((s, i) => `${(job.steps[s.id] || {}).status === 'done' ? '✓' : '○'} ${i + 1}. ${s.title}  →  ${s.outputs.join(', ')}`);
+      const lines = job.plan.steps.map((s, i) => `${(job.steps[s.id] || {}).status === 'done' ? '✓' : '○'} ${i + 1}. ${s.title}  →  ${(s.outputs || [s.zip]).join(', ')}`);
       kids.push(bubble('ai plan', 'Rencana:\n' + lines.join('\n')));
     }
     // Balasan mentah: Nth log "result" = seq N. Hanya beberapa terakhir yang masih tersimpan.
@@ -146,7 +149,7 @@
       liveBusy = false; liveSig = '';
       setTimeout(liveUpdate, 0);   // isi langsung begitu gelembung terpasang, tanpa menunggu tick berikutnya
     } else waitEl = null;
-    if (!kids.length) kids.push(el('div', { class: 'cmempty', text: 'Tulis brief proyek di kolom chat bawah, lalu ➤.\nSetelah itu ketuk ▶ untuk mulai.' }));
+    if (!kids.length) kids.push(el('div', { class: 'cmempty', text: (job && RC.typeInfo(job.type) ? RC.typeInfo(job.type).hint + '\n' : 'Tulis brief proyek di kolom chat bawah, lalu ➤.\n') + 'Setelah itu ketuk ▶ untuk mulai.' }));
     return kids;
   }
 
@@ -214,7 +217,7 @@
     if (splitB) { const ok = !!(job && job.plan && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
     const locked = !!(job && job.plan);
     inputEl.disabled = locked;
-    inputEl.placeholder = locked ? 'rencana sudah dibuat' : 'kolom chat (brief proyek)';
+    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : 'kolom chat (brief proyek)';
     sendBtn.disabled = locked;
     const total = job && job.plan ? job.plan.steps.length : 0;
     const done = job && job.plan ? job.plan.steps.filter((s) => (job.steps[s.id] || {}).status === 'done').length : 0;
@@ -223,10 +226,10 @@
     setText(stEl, job ? `${R().statusText(job)}${total ? ` · langkah ${done}/${total}` : ''}${tv ? ` · ⏱ ${RC.fmtDur(tv.total)}` : ''}` : (rready() ? '' : 'Butuh APK terbaru'));
   }
 
-  function onAct() {
+  async function onAct() {
     const r = R();
     if (!r || !job) return;
-    if (running()) r.cancelRun(); else r.runJob(job.name);
+    if (running()) r.cancelRun(); else { await flushForm(); r.runJob(job.name); }
     setTimeout(refreshAll, 400);
   }
 
@@ -261,12 +264,51 @@
     if (job.plan) { toast('Rencana sudah dibuat, brief tidak bisa diubah lagi.'); return; }
     if (running()) { toast('Proyek sedang berjalan.'); return; }
     const fs = R().fs;
+    if (job.type === 'doc') {
+      // Jenis Doc: teks di kolom chat masuk ke kolom "Tambahan" template, brief disusun ulang dari template
+      await flushForm();
+      const cur = (await R().loadJob(curName)) || job;
+      const form = RC.normDocForm(cur.form);
+      form.tambahan = form.tambahan.trim() ? form.tambahan.trim() + '\n' + t : t;
+      cur.form = form;
+      await R().saveJob(cur);
+      await fs.write(jp('In/brief.md'), RC.buildDocBrief(form));
+      if (window.DocTpl) window.DocTpl.reset();
+      inputEl.value = '';
+      autosize();
+      syncJob();
+      await renderMsgs(true);
+      toast('Catatan masuk ke kolom Tambahan.', 4000);
+      return;
+    }
     const old = ((await fs.read(jp('In/brief.md'))) || '').trim();
     await fs.write(jp('In/brief.md'), old ? old + '\n\n' + t : t);
     inputEl.value = '';
     autosize();
     await renderMsgs(true);
     toast('Brief disimpan. Ketuk ▶ untuk memulai.', 5000);
+  }
+
+  // Template Doc: simpan pilihan ke job.form dan susun ulang In/brief.md. Ditunda 0,6 detik supaya tidak menulis tiap ketukan; flushForm() menuntaskan segera (dipanggil sebelum ▶).
+  let formT = null, formPending = null;
+  async function writeForm(name, form) {
+    try {
+      const cur = await R().loadJob(name);
+      if (!cur || cur.plan || cur.type !== 'doc') return;
+      cur.form = form;
+      await R().saveJob(cur);
+      await R().fs.write(`${name}/In/brief.md`, RC.buildDocBrief(form));
+    } catch (_) { /* disimpan lagi pada ketikan berikutnya */ }
+  }
+  function saveForm(form) {
+    formPending = { name: curName, form };
+    clearTimeout(formT);
+    formT = setTimeout(() => { const p = formPending; formPending = null; if (p) writeForm(p.name, p.form); }, 600);
+  }
+  async function flushForm() {
+    clearTimeout(formT);
+    const p = formPending; formPending = null;
+    if (p) await writeForm(p.name, p.form);
   }
 
   function autosize() {
@@ -390,6 +432,16 @@
     }
   }
 
+  // File biner input (jenis Shiro / Doc): disimpan apa adanya di In/ dan dilampirkan ke chat saat rencana dan tahap 1
+  async function addBin(f) {
+    if (f.size > MAX_ZIP) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_ZIP / 1048576)} MB).`); return false; }
+    const safe = (RC && RC.safePath ? RC.safePath(f.name) : f.name) || f.name.replace(/[^\w.-]/g, '_');
+    try { await writeBytes(jp('In/' + safe), new Uint8Array(await f.arrayBuffer())); } catch (e) { toast(`Gagal menyimpan "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
+    const na = (await R().fs.list(jp('In'))).filter((x) => RC.isAttach(x.path, job.type)).length;
+    if (na > RC.attachLimit(job.type)) toast(`Ada ${na} file lampiran. Hanya ${RC.attachLimit(job.type)} pertama yang dilampirkan ke chat.`, 5000);
+    return true;
+  }
+
   // Zip input: aset berat dibuang, sisanya disimpan di In/ lalu dilampirkan ke chat saat rencana dan tahap 1
   async function addZip(f) {
     const fs = R().fs;
@@ -399,7 +451,7 @@
     if (u8[0] !== 0x50 || u8[1] !== 0x4b) { toast(`"${f.name}" bukan file zip yang valid.`); return false; }
     const safe = (RC && RC.safePath ? RC.safePath(f.name) : f.name) || f.name.replace(/[^\w.-]/g, '_');
     let fl = null;
-    try { fl = filterZip(u8); } catch (_) { fl = null; }
+    if (!(job && RC.typeInfo(job.type))) { try { fl = filterZip(u8); } catch (_) { fl = null; } }   // jenis Shiro / Doc: zip dilampirkan utuh (GLB, mp3, dst. dibutuhkan skill)
     try {
       await writeBytes(jp('In/' + safe), fl ? fl.data : u8);
       if (fl) {
@@ -409,8 +461,9 @@
         toast(`"${f.name}": ${fl.dropped.length} aset berat dibuang, ${Math.round(f.size / 1024)} KB jadi ${Math.round(fl.data.length / 1024)} KB.`, 5000);
       }
     } catch (e) { toast(`Gagal menyimpan "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
-    const nz = (await fs.list(jp('In'))).filter((x) => /\.zip$/i.test(x.path)).length;
-    if (nz > RC.MAX_ATTACH) toast(`Ada ${nz} zip input. Hanya ${RC.MAX_ATTACH} pertama yang dilampirkan ke chat.`, 5000);
+    const nz = (await fs.list(jp('In'))).filter((x) => RC.attachRe(job && job.type).test(x.path)).length;
+    const nmax = RC.attachLimit(job && job.type);
+    if (nz > nmax) toast(`Ada ${nz} file lampiran. Hanya ${nmax} pertama yang dilampirkan ke chat.`, 5000);
     return true;
   }
 
@@ -420,6 +473,7 @@
     let n = 0;
     for (const f of files) {
       if (/\.zip$/i.test(f.name)) { if (await addZip(f)) n++; continue; }
+      if (job && RC.isAttach(f.name, job.type)) { if (await addBin(f)) n++; continue; }   // jenis Shiro / Doc: mp3, glb, docx, pdf, gambar, dst. dilampirkan apa adanya
       if (f.size > MAX_FILE) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_FILE / 1024)} KB).`); continue; }
       let t = '';
       try { t = await f.text(); } catch (_) { t = ''; }
@@ -568,6 +622,7 @@
     const done = j.plan ? j.plan.steps.filter((s) => (j.steps[s.id] || {}).status === 'done').length : 0;
     const cur = j.plan ? j.plan.steps.find((s) => (j.steps[s.id] || {}).status !== 'done') : null;
     const info = [];
+    if (RC.typeInfo(j.type)) info.push(`Jenis: ${RC.typeInfo(j.type).label} · ${RC.typeInfo(j.type).sub}`);
     if (j.plan) info.push(`Langkah ${done}/${total}${cur ? ` · berikutnya: ${cur.title}` : ''}`);
     else info.push('Rencana belum dibuat');
     info.push(...RC.timeLines(j, Date.now()));
@@ -644,6 +699,7 @@
   function openChat(n) {
     if (!page) build();
     curName = n; job = null; timeline = ''; logMark = ''; accSig = '';
+    flushForm(); if (window.DocTpl) window.DocTpl.reset();
     renderHead();      // ringan: judul dan status saja, supaya animasi geser langsung mulai
     showPage(page);
     push('chat');
@@ -737,7 +793,7 @@
     const checkB = el('button', { type: 'button', class: 'tbtn primary chbtn', text: '⟳ Cek akun', 'aria-label': 'Cek semua akun', onclick: () => { if (busy()) toast('Sedang mengecek akun, tunggu sebentar.'); else { toast('Mengecek semua akun...'); checkAll(); } } });
     const baitB = holdBtn('🎣 Pancing akun', 'Tahan 1 detik: pancing semua akun sekarang, lalu cek', () => { if (busy()) toast('Sedang mengecek akun, tunggu sebentar.'); else { toast('Memancing semua akun...'); baitNow(); } });
 
-    fileIn = el('input', { type: 'file', multiple: 'multiple', accept: 'text/*,.zip,application/zip,.md,.json,.js,.ts,.tsx,.jsx,.py,.java,.kt,.html,.css,.csv,.xml,.yml,.yaml,.txt,.sh,.sql,.c,.cpp,.h,.go,.rs,.php,.rb', hidden: true, onchange: async (e) => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) await addInput(fl); } });
+    fileIn = el('input', { type: 'file', multiple: 'multiple', accept: 'text/*,.zip,application/zip,.mp3,.srt,.glb,.docx,.doc,.pdf,.pptx,.xlsx,.odt,image/*,.md,.json,.js,.ts,.tsx,.jsx,.py,.java,.kt,.html,.css,.csv,.xml,.yml,.yaml,.txt,.sh,.sql,.c,.cpp,.h,.go,.rs,.php,.rb', hidden: true, onchange: async (e) => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) await addInput(fl); } });
     inEl = el('div', { class: 'cflist' });
     outEl = el('div', { class: 'cflist' });
     accEl = el('div', { class: 'cflist caccs' });
