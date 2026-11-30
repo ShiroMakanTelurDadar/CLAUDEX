@@ -40,10 +40,15 @@
       sync.push(() => { s.value = String(f[key]); });
       return s;
     };
-    const check = (key, t, cls) => {
+    // excl = kunci pilihan lain yang otomatis dimatikan saat ini dicentang (hanya satu yang boleh aktif)
+    const check = (key, t, cls, excl) => {
       const c = el('input', { type: 'checkbox', class: 'dtc' });
       c.checked = !!f[key];
-      c.addEventListener('change', () => { f[key] = c.checked; changed(); });
+      c.addEventListener('change', () => {
+        f[key] = c.checked;
+        if (excl && c.checked) { f[excl] = false; sync.forEach((fn) => fn()); }
+        changed();
+      });
       sync.push(() => { c.checked = !!f[key]; });
       return el('label', { class: 'dtchk ' + (cls || '') }, c, el('span', { text: t }));
     };
@@ -65,8 +70,8 @@
         bab('BAB II TINJAUAN PUSTAKA'),
         check('tinjauan', 'Tinjauan pustaka'),
         bab('BAB III METODE KERJA'),
-        check('metodeRef', 'Sesuaikan dengan refrensi'),
-        check('metodeOwn', 'Milikku'),
+        check('metodeRef', 'Sesuaikan dengan refrensi', '', 'metodeOwn'),
+        check('metodeOwn', 'Milikku', '', 'metodeRef'),
         area('metodeText', 'Tempel metode kerja milikmu di sini', 3),
         bab('BAB IV HASIL DAN PEMBAHASAN'),
         check('pembahasan', 'Pembahasan'),
