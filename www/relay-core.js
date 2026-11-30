@@ -192,6 +192,7 @@
 
   function buildPlanPrompt(brief, inFiles, opts) {
     const o = opts || {};
+    if (TYPES[o.type]) return typedPlanPrompt(brief, inFiles, o);
     const max = clampSteps(o.maxSteps || MAX_STEPS);
     const b = String(brief || '').trim().slice(0, BRIEF_MAX);
     const files = (inFiles || []).map((f) => `### ${f.path}\n${f.content}`).join('\n\n');
@@ -239,6 +240,7 @@
 
   // Prompt satu tahap: paket serah-terima (ringkasan, progres, aturan). Berkas lama dilampirkan sebagai zip, bukan ditempel.
   function buildStepPrompt(o) {
+    if (TYPES[o.type]) return typedStepPrompt(o);
     const { plan, step, index, progress, brief, inFiles, prevZip, hint } = o;
     let inUsed = 0;
     const ins = [];
@@ -458,6 +460,223 @@
     return lines.join('\n');
   }
 
+  // ---------- Jenis proyek: Shiro (video, skill shirovideo) dan Doc (laporan akademik, skill laporan-akademik) ----------
+  // Proyek lama tanpa job.type tetap memakai prompt umum di atas. Jenis baru memakai alur estafet yang sama (rencana -> tahap -> zip kumulatif),
+  // hanya prompt, aturan tahap, dan jenis lampiran yang menyesuaikan skill.
+  const TYPES = {
+    shiro: {
+      id: 'shiro', label: 'Shiro', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
+      hint: 'Tulis deskripsi video di kolom chat (topik "A vs B", sudut pandang, permintaan khusus). Lampirkan zip aset, mp3, srt, atau checkpoint lewat Input file.',
+      attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
+    },
+    doc: {
+      id: 'doc', label: 'Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
+      hint: 'Isi template di bawah, lampirkan file pendukung lewat Input file, lalu ketuk ▶.',
+      attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|png|jpe?g|webp)$/i, attachMax: 6,
+    },
+  };
+  const typeInfo = (t) => TYPES[t] || null;
+  const attachRe = (t) => (TYPES[t] ? TYPES[t].attach : /\.(zip|docx)$/i);
+  const attachLimit = (t) => (TYPES[t] ? TYPES[t].attachMax : MAX_ATTACH);
+  const isAttach = (name, t) => attachRe(t).test(String(name || ''));
+
+  // Aturan umum jenis baru: tanpa pengguna yang menjawab, tanpa kerja berat di sandbox
+  const TYPED_AUTO = [
+    'Pekerjaan ini dijalankan otomatis oleh aplikasi dan tidak ada pengguna yang menjawab pertanyaan.',
+    'Jangan mengajukan pertanyaan: ambil asumsi paling masuk akal, tulis satu baris, lalu lanjut. Jangan menjelaskan panjang.',
+  ].join('\n');
+
+  const SHIRO_RULES = [
+    'ATURAN JENIS SHIRO (video explainer):',
+    '- Semua pekerjaan memakai skill shirovideo (cari foldernya: `ls -d /mnt/skills/*/shirovideo`). Baca SKILL.md-nya dulu dan ikuti Aturan keras-nya.',
+    '- GLB Dona dan hypercar SUDAH ada di dalam skill (assets/bundled-models). Jangan diminta, jangan dicari, jangan dibuat ulang.',
+    '- Sandbox tidak punya jaringan: jangan mengunduh aset, jangan `npm install`, jangan merender video, jangan menjalankan `tsc`. Video dirender pemilik proyek di laptopnya.',
+    '- Mesin skill (mocap, rig, wajah, lip-sync, toon, PixelStage, subtitle, audio) tidak boleh diubah. Narasi video selalu bahasa Inggris.',
+  ].join('\n');
+
+  const DOC_RULES = [
+    'ATURAN JENIS DOC (laporan akademik):',
+    '- Semua pekerjaan memakai skill laporan-akademik (cari foldernya: `ls -d /mnt/skills/*/laporan-akademik`). Baca SKILL.md-nya dulu, lalu references/ yang relevan (struktur.md, referensi-apa.md, pola-praktikum.md).',
+    '- Hasil akhir laporan = file .docx. Bagian, jumlah dan ketentuan referensi, ukuran font, jenis font, dan margin mengikuti PILIHAN TEMPLATE di brief persis. Pilihan pengguna mengalahkan default skill.',
+    '- REFERENSI: hanya yang benar-benar dilihat di chat ini (hasil pencarian web atau lampiran). DILARANG menulis penulis, judul, tahun, DOI, atau URL dari ingatan. Kurang dari jumlah diminta: sebutkan jumlah sebenarnya, jangan dikarang.',
+    '- Sitasi APA 7 di akhir paragraf. Pembahasan, tujuan, hasil, kesimpulan, dan saran tanpa sitasi. Daftar pustaka selalu menyesuaikan referensi yang disitasi.',
+    '- Hasil pengamatan hanya dari data pengguna (angka atau kondisi sampel di brief atau lampiran). Tanpa data, tulis `[Isi hasil pengamatan]`. Gambar dan keterangan gambar ditambahkan pengguna secara manual.',
+    '- Identitas yang tidak diberikan ditulis `[Nama]`, `[NIM]`, dan seterusnya. Jangan dikarang.',
+  ].join('\n');
+  const typedRules = (t) => (t === 'shiro' ? SHIRO_RULES : DOC_RULES);
+
+  function typedPlanPrompt(brief, inFiles, o) {
+    const T = TYPES[o.type];
+    const max = clampSteps(o.maxSteps || MAX_STEPS);
+    const b = String(brief || '').trim().slice(0, BRIEF_MAX);
+    const files = (inFiles || []).map((f) => `### ${f.path}\n${f.content}`).join('\n\n');
+    const syarat = o.type === 'shiro' ? [
+      `- Maksimal ${max} tahap. Susun dari tahap skill (checkpoint.py): jalur B = proyek, brief, scenes, narasi, validasi, naskah, prompt, sync, kode-poses, kode-cameras, kode-scenes3d, kode-props, kode-boards, kode-illus, kode-overlays, kode-timing, kode-subjek, cek, aset, zip. Jalur A (horse-vs-hypercar atau perbarui video itu) jauh lebih pendek: baca tabel tahap Jalur A di skill.`,
+      '- Kelompokkan tahap skill yang berdekatan supaya muat dalam batas, tetapi tiap tahap tetap kecil (cukup satu chat pendek). Di "instructions" tulis persis id tahap skill yang dicakup, mis. "id skill: scenes, narasi, validasi".',
+      '- Tahap pertama membuka ruang kerja (build_project.py init) dan menyimpan brief + asumsi di plan/brief.md. Tahap terakhir mencakup cek, aset, dan zip.',
+      '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
+    ] : [
+      `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), tulis format.json dan kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
+      '- Bila brief meminta "hanya ubah bagian yang ada pada lampiran": rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
+      '- Tiap tahap kecil: satu chat pendek. Pencarian referensi yang panjang boleh dibagi dua tahap.',
+      '- Tahap terakhir menghasilkan laporan.docx dan memeriksanya. Jangan merencanakan nama zip, aplikasi yang menentukan.',
+    ];
+    return [
+      `Kamu akan mengerjakan proyek ${T.label} (${T.sub}) di bawah ini, tetapi pekerjaannya dibagi menjadi TAHAP kecil yang dikerjakan di chat terpisah (kadang oleh akun berbeda yang tidak tahu apa-apa soal chat ini). Tiap tahap menghasilkan satu zip kumulatif.`,
+      `SEKARANG JANGAN MENGERJAKAN APA PUN. Hanya buat rencana. Boleh membaca SKILL.md skill ${T.skill} untuk menyusun rencana, tetapi jangan membuat file proyek.`,
+      '',
+      'PROYEK:',
+      b,
+      files ? '\nLAMPIRAN:\n' + files : '',
+      '',
+      typedRules(o.type),
+      '',
+      TYPED_AUTO,
+      '',
+      'Balas dengan SATU blok kode berbahasa `json` berisi persis bentuk ini, tanpa tulisan lain di luar blok:',
+      '```json',
+      '{',
+      '  "summary": "ringkasan proyek, tujuan, aturan penting, dan asumsi (maksimal 1200 karakter), cukup untuk dipahami orang yang belum melihat apa pun",',
+      '  "steps": [',
+      '    { "title": "judul pendek", "instructions": "apa yang harus dikerjakan di tahap ini, rinci dan mandiri" }',
+      '  ]',
+      '}',
+      '```',
+      'Syarat rencana:',
+      ...syarat,
+      o.hint ? '\n' + o.hint : '',
+    ].filter((x) => x !== '').join('\n');
+  }
+
+  function typedStageRules(t, zip, prevZip, last) {
+    if (t === 'shiro') {
+      return [
+        'ATURAN TAHAP (wajib, jenis Shiro):',
+        '- Ruang kerja: /home/claude/work/<slug>, slug = nama proyek dalam huruf kecil. Skill ada di folder skill shirovideo (selanjutnya <skill>).',
+        prevZip
+          ? `- Lampiran chat ini: \`${prevZip}\` = checkpoint proyek sampai tahap sebelumnya. Pulihkan dengan \`python3 <skill>/scripts/checkpoint.py resume ${prevZip} --out /home/claude/work\` (memverifikasi dan memulihkan GLB Dona). Lanjutkan dari situ: jangan ulang tahap yang sudah [x], jangan tanya ulang brief (baca plan/brief.md).`
+          : '- Ini tahap pertama: mulai dengan `build_project.py init` (jalur A atau B sesuai skill), simpan brief dan asumsi di plan/brief.md. Lampiran dari pemilik proyek (zip aset, mp3, srt, GLB, checkpoint) = bahan; periksa isinya sesuai Langkah 0 skill. Lampiran checkpoint = pulihkan dengan `checkpoint.py resume`.',
+        '- Tiap tahap skill yang selesai: `python3 <skill>/scripts/checkpoint.py done <proyek> <id> --no-pack` (jangan pack otomatis, aplikasi yang mengatur zip).',
+        last
+          ? `- Tahap terakhir: buat KEBUTUHAN_ASET_<slug>.txt (make_asset_list.py) langsung ke dalam folder proyek, lalu kemas zip final: \`python3 <skill>/scripts/build_project.py zip --project <proyek> --zip /mnt/user-data/outputs/${zip}\`.`
+          : `- Hasil akhir tahap ini = SATU zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, dibuat dengan \`python3 <skill>/scripts/checkpoint.py pack <proyek> --out /mnt/user-data/outputs/${zip}\`.`,
+        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan CHECKPOINT_*.zip, LANJUT_DI_AKUN_LAIN_*.txt, atau file lain, dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+        '- Kerjakan hanya tahap ini. Tidak ada render, tidak ada npm install, tidak ada tsc.',
+        '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): keputusan penting dan hal yang perlu diketahui tahap berikutnya.',
+      ].join('\n');
+    }
+    return [
+      'ATURAN TAHAP (wajib, jenis Doc):',
+      '- Ruang kerja: /home/claude/laporan. File kerja: isi.json (isi laporan, bentuk assets/contoh-isi.json), format.json (dari pilihan font dan margin di brief), referensi.md (referensi terverifikasi: penulis, tahun, judul, sumber, URL atau DOI), catatan.md.',
+      prevZip
+        ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ, jangan menulis ulang dari nol.`
+        : '- Ini tahap pertama: mulai dari kosong. Lampiran dari pemilik proyek (docx, pdf, gambar, zip) dibaca sesuai Langkah 2 skill, lalu disalin ke /home/claude/laporan/lampiran/ supaya ikut zip tahap berikutnya.',
+      last
+        ? '- Tahap terakhir: bangun laporan.docx (`python3 <skill>/scripts/buat_docx.py isi.json laporan.docx`; atau edit file lampiran dengan python-docx / rapikan_docx.py bila mode "hanya ubah bagian lampiran"), periksa sesuai Langkah 6 skill, perbaiki semua `GAGAL`. laporan.docx ikut di dalam zip.'
+        : '- Tahap ini hanya menulis bagian yang diminta di TUGAS. Jangan membangun .docx kecuali tugas menyebutnya.',
+      `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
+      '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+      '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): jumlah referensi terverifikasi, bagian yang masih `[...]`, asumsi.',
+    ].join('\n');
+  }
+
+  function typedStepPrompt(o) {
+    const { plan, step, index, progress, brief, inFiles, prevZip, hint } = o;
+    const T = TYPES[o.type];
+    let inUsed = 0;
+    const ins = [];
+    for (const f of inFiles || []) {
+      if (inUsed + f.content.length > IN_BUDGET) continue;
+      inUsed += f.content.length;
+      ins.push(`### ${f.path}\n\`\`\`\n${f.content}\n\`\`\``);
+    }
+    return [
+      `Pakai skill ${T.skill}. Kamu melanjutkan proyek ${T.label} yang dikerjakan bertahap. Ini tahap ${index + 1} dari ${plan.steps.length}. Kamu belum pernah melihat chat sebelumnya, semua yang perlu diketahui ada di bawah.`,
+      '',
+      'BRIEF PEMILIK PROYEK:',
+      String(brief || '').trim().slice(0, BRIEF_MAX),
+      '',
+      'RINGKASAN RENCANA:',
+      plan.summary || '',
+      '',
+      'PROGRES SAAT INI:',
+      progress,
+      ins.length ? '\nCATATAN DARI PEMILIK PROYEK:\n' + ins.join('\n\n') : '',
+      '',
+      `TUGAS TAHAP INI: ${step.title}`,
+      step.instructions,
+      '',
+      typedRules(o.type),
+      '',
+      TYPED_AUTO,
+      '',
+      typedStageRules(o.type, step.zip, prevZip, index === plan.steps.length - 1),
+      hint ? '\n' + hint : '',
+    ].filter((x) => x !== '').join('\n');
+  }
+
+  // ---------- Template Doc: pilihan pengguna -> brief ----------
+  const DOC_FORM_DEFAULT = {
+    judul: '', refN: 10, refRule: '', onlyAttach: true,
+    identitasOn: true, identitas: '',
+    lb: true, tujuan: true, prinsip: true, tinjauan: true,
+    metodeRef: false, metodeOwn: true, metodeText: '',
+    pembahasan: true, kesimpulan: true, saran: true, pustaka: true,
+    fSampul: 16, fIdent: 14, fBab: 14, fIsi: 12, font: '', margin: '4.4.3.3', tambahan: '',
+  };
+  const DOC_NUM = ['refN', 'fSampul', 'fIdent', 'fBab', 'fIsi'];
+  const DOC_BOOL = ['onlyAttach', 'identitasOn', 'lb', 'tujuan', 'prinsip', 'tinjauan', 'metodeRef', 'metodeOwn', 'pembahasan', 'kesimpulan', 'saran', 'pustaka'];
+  function normDocForm(f) {
+    const o = Object.assign({}, DOC_FORM_DEFAULT, f || {});
+    for (const k of DOC_NUM) o[k] = Math.max(1, Math.min(200, Math.floor(Number(o[k])) || DOC_FORM_DEFAULT[k]));
+    for (const k of DOC_BOOL) o[k] = !!o[k];
+    for (const k of ['judul', 'refRule', 'identitas', 'metodeText', 'font', 'margin', 'tambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
+    return o;
+  }
+  // "4.4.3.3" = kiri.atas.kanan.bawah dalam cm (urutan sama dengan margin_cm di format-default.json skill). Desimal pakai koma: "3,5.4.3.3".
+  function parseMargin(s) {
+    const m = String(s || '').trim().split(/[.\s/x;-]+/).filter(Boolean).map((x) => Number(x.replace(',', '.')));
+    if (m.length !== 4 || m.some((x) => !isFinite(x) || x < 0 || x > 10)) return null;
+    return { kiri: m[0], atas: m[1], kanan: m[2], bawah: m[3] };
+  }
+  function buildDocBrief(form) {
+    const f = normDocForm(form);
+    const L = [];
+    L.push('JENIS PROYEK: Doc (laporan akademik, skill laporan-akademik)');
+    L.push(`JUDUL: ${f.judul.trim() || '[judul belum diisi]'}`);
+    L.push(`REFERENSI: ${f.refN} buah.${f.refRule.trim() ? ' Ketentuan: ' + f.refRule.trim() + '.' : ' Ketentuan lain: default skill (10 tahun terakhir).'}`);
+    L.push(f.onlyAttach
+      ? 'MODE: hanya ubah bagian yang ada pada lampiran. Bagian yang tidak ada di lampiran jangan ditambah. Edit file lampiran di formatnya sendiri (python-docx), bagian lain tidak disentuh. Bila tidak ada lampiran, buat laporan baru sesuai bagian yang dicentang di bawah.'
+      : 'MODE: buat laporan baru utuh sesuai bagian yang dicentang di bawah. Lampiran (bila ada) dipakai sebagai bahan, template, atau data.');
+    L.push('');
+    L.push('BAGIAN YANG DIKERJAKAN (hanya yang dicentang; yang tidak disebut jangan ditulis):');
+    L.push(`- Sampul / identitas (Nama/NIM/Kelas/Kelompok): ${f.identitasOn ? (f.identitas.trim() ? f.identitas.trim() : 'dibuat, isi dengan [Nama] [NIM] [Kelas] [Kelompok]') : 'tidak dibuat'}`);
+    const bab = [];
+    const add = (on, t) => { if (on) bab.push(t); };
+    const b1 = []; if (f.lb) b1.push('Latar belakang'); if (f.tujuan) b1.push('Tujuan'); if (f.prinsip) b1.push('Prinsip');
+    if (b1.length) bab.push('BAB I PENDAHULUAN: ' + b1.join(', '));
+    add(f.tinjauan, 'BAB II TINJAUAN PUSTAKA: Tinjauan pustaka');
+    const b3 = [];
+    if (f.metodeRef) b3.push('sesuaikan dengan referensi (susun dari metode di sumber yang disitasi)');
+    if (f.metodeOwn) b3.push('milikku' + (f.metodeText.trim() ? ' (metode dari pengguna, pakai isinya apa adanya, hanya dirapikan): ' + f.metodeText.trim() : ' (tanpa isi: tulis [Isi metode kerja])'));
+    if (b3.length) bab.push('BAB III METODE KERJA: ' + b3.join('; '));
+    add(f.pembahasan, 'BAB IV HASIL DAN PEMBAHASAN: Pembahasan (hasil dari data lampiran/brief berupa angka atau kondisi sampel; gambar dan keterangan gambar ditambahkan pengguna manual)');
+    const b5 = []; if (f.kesimpulan) b5.push('Kesimpulan'); if (f.saran) b5.push('Saran');
+    if (b5.length) bab.push('BAB V KESIMPULAN DAN SARAN: ' + b5.join(', '));
+    add(f.pustaka, 'DAFTAR PUSTAKA: selalu menyesuaikan dengan referensi yang disitasi');
+    for (const x of bab) L.push('- ' + x);
+    if (!bab.length) L.push('- (tidak ada bagian dicentang)');
+    L.push('Nomor BAB mengikuti urutan di atas kecuali lampiran punya susunan lain.');
+    L.push('');
+    L.push('FORMAT:');
+    L.push(`- Ukuran font: judul dan blok institusi dan tahun ${f.fSampul}; identitas ${f.fIdent}; BAB ${f.fBab}; sub-BAB dan isi ${f.fIsi}.`);
+    L.push(`- Jenis font: ${f.font.trim() || 'default skill (Times New Roman)'}.`);
+    const m = parseMargin(f.margin);
+    L.push(m ? `- Margin (cm): kiri ${m.kiri}, atas ${m.atas}, kanan ${m.kanan}, bawah ${m.bawah}.` : `- Margin: ${f.margin.trim() || 'default skill'} (urutan kiri.atas.kanan.bawah, cm).`);
+    if (f.tambahan.trim()) { L.push(''); L.push('TAMBAHAN DARI PEMILIK PROYEK:'); L.push(f.tambahan.trim()); }
+    return L.join('\n');
+  }
+
   // ---------- Pasang skill ke akun ----------
   // "shirovideo-v2.4.skill" -> "shirovideo" (nama skill = nama file tanpa akhiran versi dan ekstensi)
   function skillNameFromFile(name) {
@@ -479,6 +698,7 @@
   }
 
   const api = {
+    TYPES, typeInfo, attachRe, attachLimit, isAttach, DOC_FORM_DEFAULT, normDocForm, parseMargin, buildDocBrief,
     skillNameFromFile, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
