@@ -141,39 +141,40 @@
   // ---------- Prompt ----------
   // File lampiran proyek (In/, selain brief.md). Hanya teks yang ditempel ke prompt; zip/biner dilampirkan sebagai file di tahap 1 (lihat attachmentsFor).
   const BIN_RE = /\.(zip|glb|gltf|pmx|vrm|fbx|png|jpe?g|gif|webp|mp4|mp3|wav|ttf|otf|woff2?)$/i;
-  async function readInFiles(name) {
+  async function readInFiles(name, type) {
     const out = [];
     for (const f of await fs.list(jp(name, 'In'))) {
-      if (f.path === 'brief.md' || BIN_RE.test(f.path)) continue;
+      if (f.path === 'brief.md' || BIN_RE.test(f.path) || (type && RC.isAttach(f.path, type)) || /\.(docx?|pdf|pptx?|xlsx?|odt)$/i.test(f.path)) continue;
       const c = await fs.read(jp(name, 'In/' + f.path));
       if (c != null) out.push({ path: f.path, content: c });
     }
     return out;
   }
   // Lampiran yang diunggah ke chat tahap ini (path relatif terhadap Projects). Tahap N>1: hanya zip tahap sebelumnya. Tahap 1: zip dari In/.
-  async function inZips(name) {
-    return (await fs.list(jp(name, 'In'))).filter((f) => /\.zip$/i.test(f.path)).slice(0, RC.MAX_ATTACH);
+  // type = jenis proyek (shiro / doc / kosong = proyek lama: hanya zip). Jenis baru boleh melampirkan mp3, glb, docx, pdf, gambar, dst. (lihat RC.TYPES)
+  async function inZips(name, type) {
+    const re = RC.attachRe(type);
+    return (await fs.list(jp(name, 'In'))).filter((f) => re.test(f.path)).slice(0, RC.attachLimit(type));
   }
   async function attachmentsFor(job, cur) {
     // Permintaan rencana: zip dari pemilik proyek ikut dilampirkan supaya rencana dibuat berdasarkan isinya
-    if (cur.kind === 'plan') return (await inZips(job.name)).map((f) => jp(job.name, 'In/' + f.path));
+    if (cur.kind === 'plan') return (await inZips(job.name, job.type)).map((f) => jp(job.name, 'In/' + f.path));
     if (cur.kind !== 'step') return [];
     if (cur.index > 0) return [jp(job.name, 'Out/' + job.plan.steps[cur.index - 1].zip)];
-    const ins = (await fs.list(jp(job.name, 'In'))).filter((f) => /\.zip$/i.test(f.path)).slice(0, RC.MAX_ATTACH);
-    return ins.map((f) => jp(job.name, 'In/' + f.path));
+    return (await inZips(job.name, job.type)).map((f) => jp(job.name, 'In/' + f.path));
   }
   function hintFor(job) { return RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
   async function promptFor(job, cur) {
     if (cur.kind === 'plan') {
       let brief = await fs.read(jp(job.name, 'In/brief.md')) || '';
-      const zs = await inZips(job.name);
-      if (zs.length) brief += `\n\n[Lampiran dari pemilik proyek: ${zs.map((f) => f.path).join(', ')}. Buka zip itu dan pelajari isinya sebelum membuat rencana.]`;
-      return RC.buildPlanPrompt(brief, await readInFiles(job.name), { maxSteps: maxStages(), hint: hintFor(job) });
+      const zs = await inZips(job.name, job.type);
+      if (zs.length) brief += `\n\n[Lampiran dari pemilik proyek: ${zs.map((f) => f.path).join(', ')}. Buka lampiran itu dan pelajari isinya sebelum membuat rencana.]`;
+      return RC.buildPlanPrompt(brief, await readInFiles(job.name, job.type), { maxSteps: maxStages(), hint: hintFor(job), type: job.type });
     }
     if (cur.kind === 'split') return RC.buildSplitPrompt(job.plan, cur.index, job.split && job.split.why, Math.max(2, Math.min(5, maxStages() - job.plan.steps.length + 1)));
     return RC.buildStepPrompt({
-      plan: job.plan, step: cur.step, index: cur.index, inFiles: await readInFiles(job.name), hint: hintFor(job),
+      plan: job.plan, step: cur.step, index: cur.index, inFiles: await readInFiles(job.name, job.type), hint: hintFor(job), type: job.type,
       prevZip: cur.index > 0 ? job.plan.steps[cur.index - 1].zip : '',
       progress: RC.buildProgress(job.name, job.plan, job.steps), brief: await fs.read(jp(job.name, 'In/brief.md')) || '',
     });
@@ -220,6 +221,7 @@
     if (running) { toast('Ada proyek lain yang sedang berjalan.'); return; }
     const G = g();
     if (!ready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
+    { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && !String((j0.form && j0.form.judul) || '').trim()) { toast('Isi judul laporan di template dulu.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan) { const b0 = await fs.read(jp(name, 'In/brief.md')); if (!b0 || b0.trim().length < 20) { toast('Tulis brief proyek di kolom chat dulu (minimal 20 karakter).', 6000); return; } } }
     if (typeof checking !== 'undefined' && (checking || (typeof resumeBusy !== 'undefined' && resumeBusy))) { toast('Tunggu pengecekan akun selesai dulu.'); return; }
     const run = { name, cancel: false };
@@ -598,11 +600,17 @@
   }
 
   // ---------- Proyek: buat, hapus, ekspor ----------
-  async function createProject(name, brief, pool) {
+  // type: 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
+  async function createProject(name, brief, pool, type) {
     const dirs = await fs.dirs('');
     if (dirs.includes(name)) throw new Error('Nama proyek sudah dipakai');
+    const t = RC.typeInfo(type) ? type : '';
+    const form = t === 'doc' ? RC.normDocForm({}) : null;
+    if (form) brief = RC.buildDocBrief(form);
     if (brief) await fs.write(jp(name, 'In/brief.md'), brief);
     const job = { v: 1, name, createdAt: Date.now(), status: 'queued', pool, plan: null, steps: {}, tries: {}, raw: [], seq: 0, waitUntil: 0, error: '' };
+    if (t) job.type = t;
+    if (form) job.form = form;
     await saveJob(job);
     await logEv(name, 'created', { pool: pool.length });
     return job;
@@ -838,6 +846,18 @@
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
+    // Jenis proyek: Shiro = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
+    let type = 'shiro';
+    const typeEl = el('div', { class: 'rpool rtype' });
+    const typeDesc = el('div', { class: 'hint2' });
+    const paintType = () => {
+      typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
+        type: 'button', class: `rchip ${type === T.id ? 'on' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
+        onclick: () => { type = T.id; paintType(); },
+      }, el('span', { class: 'rnum', text: type === T.id ? '✓' : '' }), el('span', { class: 'rnm', text: `${T.label} · ${T.sub}` }))));
+      typeDesc.textContent = RC.TYPES[type].hint;
+    };
+    paintType();
     // pool = id akun yang dicentang, urut sesuai ketukan. Awalnya semua akun yang tidak limit, urut daftar.
     let pool = accounts.filter((a) => a.status !== 'working').map((a) => a.id);
     const poolEl = el('div', { class: 'rpool' });
@@ -858,6 +878,7 @@
     const errEl = el('div', { class: 'hint2 rerr' });
     const m = modal(
       el('b', { text: 'Proyek baru' }), nameIn,
+      el('div', { class: 'hint2', text: 'Jenis proyek:' }), typeEl, typeDesc,
       el('div', { class: 'hint2', text: 'Ketuk akun yang dipakai. Angka = urutan prioritas. Akun limit atau belum login dilewati.' }), poolEl, errEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Batal', onclick: () => m.remove() }),
@@ -868,10 +889,10 @@
             if (!name) { errEl.textContent = 'Judul proyek kosong atau tidak valid.'; return; }
             if (!pool.length) { errEl.textContent = 'Pilih minimal satu akun.'; return; }
             try { const old = await oldOutputs(name); if (old.length) await askCleanOld(old); } catch (_) {}
-            try { await createProject(name, '', pool); } catch (e) { errEl.textContent = String((e && e.message) || e); return; }
+            try { await createProject(name, '', pool, type); } catch (e) { errEl.textContent = String((e && e.message) || e); return; }
             m.remove();
             await refreshJobs();
-            toast(`Proyek "${name}" dibuat. Tulis brief di kolom chat.`, 5000);
+            toast(type === 'doc' ? `Proyek "${name}" dibuat. Isi template di halaman proyek.` : `Proyek "${name}" dibuat. Tulis brief di kolom chat.`, 5000);
             if (typeof onCreated === 'function') onCreated(name);
           },
         }),
