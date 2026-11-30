@@ -848,14 +848,12 @@
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
     // Jenis proyek: Shiro = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
     let type = 'shiro';
-    const typeEl = el('div', { class: 'rpool rtype' });
-    const typeDesc = el('div', { class: 'hint2' });
+    const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
-        type: 'button', class: `rchip ${type === T.id ? 'on' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
+        type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
         onclick: () => { type = T.id; paintType(); },
-      }, el('span', { class: 'rnum', text: type === T.id ? '✓' : '' }), el('span', { class: 'rnm', text: `${T.label} · ${T.sub}` }))));
-      typeDesc.textContent = RC.TYPES[type].hint;
+      }, el('span', { class: 'rttitle', text: T.label }), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: l === 'FUNGSI' ? 'rth' : 'rtp', text: l }))))));
     };
     paintType();
     // pool = id akun yang dicentang, urut sesuai ketukan. Awalnya semua akun yang tidak limit, urut daftar.
@@ -878,7 +876,7 @@
     const errEl = el('div', { class: 'hint2 rerr' });
     const m = modal(
       el('b', { text: 'Proyek baru' }), nameIn,
-      el('div', { class: 'hint2', text: 'Jenis proyek:' }), typeEl, typeDesc,
+      el('div', { class: 'hint2', text: 'Jenis proyek:' }), typeEl,
       el('div', { class: 'hint2', text: 'Ketuk akun yang dipakai. Angka = urutan prioritas. Akun limit atau belum login dilewati.' }), poolEl, errEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Batal', onclick: () => m.remove() }),
