@@ -32,4 +32,34 @@ assert.strictEqual(RC.skillVerdict({ state: 'skill-ok', text: 'x' }).kind, 'ok')
 assert.strictEqual(RC.skillVerdict({ state: 'loggedout' }).kind, 'loggedout'); assert.strictEqual(RC.skillVerdict({ error: 'busy' }).kind, 'busy');
 const nv = RC.skillVerdict({ state: 'fail', text: 'why:skill-no-upload url=/x' }); assert(nv.kind === 'fail' && nv.retryUrl);
 assert(!RC.skillVerdict({ state: 'fail', text: 'why:skill-error already exists' }).retryUrl);
+// ---- Jenis proyek: Shiro dan Doc ----
+assert(RC.typeInfo('shiro') && RC.typeInfo('doc') && !RC.typeInfo('') && !RC.typeInfo('x'));
+assert(RC.isAttach('narration.mp3', 'shiro') && RC.isAttach('laporan.docx', 'doc') && RC.isAttach('laporan.docx', 'shiro') && RC.isAttach('a.docx', '') && !RC.isAttach('a.mp3', ''));
+assert(RC.isAttach('x.zip', '') && RC.attachLimit('') === RC.MAX_ATTACH && RC.attachLimit('shiro') === 10);
+const plan0 = { summary: 'ringkasan', steps: [{ id: 's1', title: 'A', instructions: 'id skill: proyek, brief', zip: 'stage_01.zip' }, { id: 's2', title: 'B', instructions: 'cek, aset, zip', zip: 'stage_02.zip' }] };
+const legacyPlan = RC.buildPlanPrompt('brief lama', [], { maxSteps: 5 });
+assert(/ATURAN MODEL KARAKTER/.test(legacyPlan) && !/shirovideo/.test(legacyPlan));   // proyek lama tidak berubah
+const shPlan = RC.buildPlanPrompt('video cheetah vs motor', [], { maxSteps: 8, type: 'shiro' });
+assert(/skill shirovideo/.test(shPlan) && /Maksimal 8 tahap/.test(shPlan) && !/ATURAN MODEL KARAKTER/.test(shPlan) && /"steps"/.test(shPlan));
+const shS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'shiro' });
+assert(/^Pakai skill shirovideo/.test(shS1) && /build_project\.py init/.test(shS1) && /checkpoint\.py pack <proyek> --out \/mnt\/user-data\/outputs\/stage_01\.zip/.test(shS1) && !/build_project\.py zip/.test(shS1));
+const shS2 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[1], index: 1, progress: 'p', brief: 'b', inFiles: [], prevZip: 'stage_01.zip', hint: '', type: 'shiro' });
+assert(/checkpoint\.py resume stage_01\.zip/.test(shS2) && /build_project\.py zip --project <proyek> --zip \/mnt\/user-data\/outputs\/stage_02\.zip/.test(shS2));
+const dcPlan = RC.buildPlanPrompt('JUDUL: x', [], { maxSteps: 6, type: 'doc' });
+assert(/skill laporan-akademik/.test(dcPlan) && /Maksimal 6 tahap/.test(dcPlan) && /referensi\.md/.test(dcPlan));
+const dcS2 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[1], index: 1, progress: 'p', brief: 'JUDUL: x', inFiles: [], prevZip: 'stage_01.zip', hint: '', type: 'doc' });
+assert(/^Pakai skill laporan-akademik/.test(dcS2) && /buat_docx\.py/.test(dcS2) && /zip -r \/mnt\/user-data\/outputs\/stage_02\.zip laporan/.test(dcS2) && /DILARANG menulis penulis/.test(dcS2));
+const dcS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'JUDUL: x', inFiles: [], prevZip: '', hint: '', type: 'doc' });
+assert(/lampiran\//.test(dcS1) && !/buat_docx\.py isi\.json laporan\.docx/.test(dcS1));
+// Template Doc -> brief
+const d0 = RC.normDocForm({});
+assert.strictEqual(d0.refN, 10); assert.strictEqual(d0.margin, '4.4.3.3'); assert(d0.onlyAttach && d0.lb && d0.metodeOwn && !d0.metodeRef);
+const db = RC.buildDocBrief({ judul: 'Pemeriksaan Gula Darah', refN: 12, refRule: '10 tahun terakhir, 5 jurnal luar negeri', metodeOwn: false, metodeRef: true, saran: false, fIsi: 12, font: 'Arial', margin: '3,5.4.3.3', tambahan: 'Pakai bahasa baku' });
+assert(/JUDUL: Pemeriksaan Gula Darah/.test(db) && /12 buah\. Ketentuan: 10 tahun terakhir, 5 jurnal luar negeri/.test(db));
+assert(/BAB III METODE KERJA: sesuaikan dengan referensi/.test(db) && !/milikku/.test(db) && /BAB V KESIMPULAN DAN SARAN: Kesimpulan$/m.test(db));
+assert(/Jenis font: Arial/.test(db) && /kiri 3\.5, atas 4, kanan 3, bawah 3/.test(db) && /Pakai bahasa baku/.test(db) && /hanya ubah bagian yang ada pada lampiran/.test(db));
+assert(/\[judul belum diisi\]/.test(RC.buildDocBrief({})) && /Margin \(cm\): kiri 4, atas 4, kanan 3, bawah 3/.test(RC.buildDocBrief({})));
+assert.deepStrictEqual(RC.parseMargin('4.4.3.3'), { kiri: 4, atas: 4, kanan: 3, bawah: 3 }); assert.strictEqual(RC.parseMargin('4.4.3'), null); assert.strictEqual(RC.parseMargin('a.b.c.d'), null);
+assert.strictEqual(RC.normDocForm({ fIsi: 'x', refN: 0 }).fIsi, 12);
+console.log('types OK');
 console.log('core OK');
