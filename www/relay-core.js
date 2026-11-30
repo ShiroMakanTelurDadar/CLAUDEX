@@ -466,11 +466,21 @@
   const TYPES = {
     shiro: {
       id: 'shiro', label: 'Shiro', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
+      about: [
+        'Tulis topik video, lampirkan aset. Hasil: naskah, narasi, dan proyek Remotion (zip).',
+        'FUNGSI',
+        'Membuat video penjelasan singkat dengan resolusi 9:16 menggunakan model 3D, Subtitle, dan SFX. Diperlukan perangkat komputer untuk merender video.',
+      ].join('\n'),
       hint: 'Tulis deskripsi video di kolom chat (topik "A vs B", sudut pandang, permintaan khusus). Lampirkan zip aset, mp3, srt, atau checkpoint lewat Input file.',
       attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
     },
     doc: {
       id: 'doc', label: 'Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
+      about: [
+        'Isi template (judul, referensi, bagian, font, margin). Hasil: zip berisi laporan.docx.',
+        'FUNGSI',
+        'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka.',
+      ].join('\n'),
       hint: 'Isi template di bawah, lampirkan file pendukung lewat Input file, lalu ketuk ▶.',
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|png|jpe?g|webp)$/i, attachMax: 6,
     },
@@ -630,6 +640,7 @@
     const o = Object.assign({}, DOC_FORM_DEFAULT, f || {});
     for (const k of DOC_NUM) o[k] = Math.max(1, Math.min(200, Math.floor(Number(o[k])) || DOC_FORM_DEFAULT[k]));
     for (const k of DOC_BOOL) o[k] = !!o[k];
+    if (o.metodeRef && o.metodeOwn) o.metodeRef = false;   // BAB III: hanya satu (sesuaikan dengan referensi ATAU milikku)
     for (const k of ['judul', 'refRule', 'identitas', 'metodeText', 'font', 'margin', 'tambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
     return o;
   }
