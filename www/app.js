@@ -1468,29 +1468,39 @@ const checkable = () => accounts.filter((a) => a.status !== 'working');
 
 function openQuietEditor() {
   const G = P.GeckoBrowser;
-  const bgInfo = el('div', { class: 'hint2', text: 'Memeriksa izin...' });
+  const canBg = () => !!(native && G && G.bgStatus);
+  const perms = [
+    { key: 'overlay', label: 'Izin tampil di atas aplikasi lain' },
+    { key: 'battery', label: 'Baterai tanpa batasan' },
+    { key: 'exact', label: 'Alarm tepat waktu' },
+  ];
+  // Satu tombol status per izin: biru = sudah aktif, oranye = belum (ketuk untuk membuka pengaturannya)
+  const permBtns = {};
+  const paintPerm = (key, ok) => {
+    const b = permBtns[key];
+    if (!b) return;
+    b.className = 'qperm ' + (ok === true ? 'ok' : ok === false ? 'no' : 'unk');
+    b.textContent = ok === true ? '✓ Aktif' : ok === false ? 'Atur' : '...';
+  };
   const showBg = async () => {
-    if (!native || !G || !G.bgStatus) { bgInfo.textContent = 'Fitur ini ada di aplikasi Android versi terbaru (APK baru).'; return; }
+    if (!canBg()) { perms.forEach((x) => paintPerm(x.key, null)); toast('Fitur ini ada di aplikasi Android versi terbaru (APK baru).'); return; }
+    perms.forEach((x) => paintPerm(x.key, null));
     try {
       const r = await G.bgStatus();
-      bgInfo.textContent = `Tampil di atas aplikasi lain: ${r.overlay ? 'diizinkan' : 'BELUM diizinkan'}. Baterai tanpa batasan: ${r.battery ? 'ya' : 'BELUM'}. Alarm tepat waktu: ${r.exact ? 'ya' : 'BELUM'}.`;
-    } catch { bgInfo.textContent = 'Status izin tidak terbaca.'; }
+      paintPerm('overlay', !!r.overlay);
+      paintPerm('battery', !!r.battery);
+      paintPerm('exact', !!r.exact);
+    } catch { toast('Status izin tidak terbaca.'); }
   };
   const bgOpen = (what) => async () => {
+    if (!native || !G || !G.bgOpen) { toast('Perlu APK terbaru.'); return; }
     try { await G.bgOpen({ what }); } catch { toast('Tidak bisa membuka pengaturan.'); }
   };
-  const bgTest = async () => {
-    if (!native || !G || !G.bgTest) { toast('Perlu APK terbaru.'); return; }
-    await syncBg(true);
-    try { await G.bgTest(); } catch { toast('Uji gagal dijadwalkan.'); return; }
-    toast('Uji jalan 20 detik lagi. Tutup aplikasi sekarang, lalu buka lagi. Hasilnya ada di Riwayat.', 9000);
-  };
-  showBg();
-  const on = el('input', { type: 'checkbox' });
+  const on = el('input', { type: 'checkbox', class: 'qcheck' });
   on.checked = settings.quietOn;
-  const st = el('input', { type: 'time' });
+  const st = el('input', { type: 'time', class: 'qtime' });
   st.value = settings.quietStart;
-  const en = el('input', { type: 'time' });
+  const en = el('input', { type: 'time', class: 'qtime' });
   en.value = settings.quietEnd;
   const save = () => {
     if (!st.value || !en.value) { toast('Isi jam mulai dan jam selesai dulu.'); return; }
@@ -1504,27 +1514,29 @@ function openQuietEditor() {
     closeModal();
     toast(settings.quietOn ? `Jam tenang ${settings.quietStart}-${settings.quietEnd}.` : 'Jam tenang dimatikan.');
   };
+  const permRow = (x) => {
+    const b = el('button', { type: 'button', class: 'qperm unk', text: '...', 'aria-label': x.label, onclick: bgOpen(x.key) });
+    permBtns[x.key] = b;
+    return el('div', { class: 'qrow' }, el('span', { class: 'qlbl', text: x.label }), b);
+  };
   openModal(closeModal,
     el('div', { class: 'mtitle', text: 'Jam tenang' }),
+    el('label', { class: 'qon' }, on, el('span', { text: 'Aktifkan jam tenang' })),
     el('div', { class: 'hint2', text: 'Selama jam tenang tidak ada cek otomatis berkala. Beberapa menit sebelum jam tenang, semua akun yang belum Limit dicek sekali. Begitu jam tenang selesai, akun yang belum Limit dicek lagi. Akun Limit tidak dibuka halamannya, cukup menunggu jam reset.' }),
-    el('label', { class: 'hint2' }, on, ' Aktifkan jam tenang'),
-    el('div', { class: 'hint2', text: 'Mulai' }), st,
-    el('div', { class: 'hint2', text: 'Selesai' }), en,
-    el('div', { class: 'mtitle', text: 'Cek saat aplikasi ditutup' }),
+    el('div', { class: 'qtimes' },
+      el('div', { class: 'qcol' }, el('div', { class: 'hint2', text: 'Mulai' }), st),
+      el('div', { class: 'qcol' }, el('div', { class: 'hint2', text: 'Selesai' }), en)),
+    el('div', { class: 'mtitle qsec', text: 'Cek saat aplikasi ditutup' }),
     el('div', { class: 'hint2', text: 'Jadwal cek tetap jalan lewat alarm sistem walau aplikasi ditutup. Butuh izin di bawah. Di Xiaomi: aktifkan Autostart, kunci aplikasi di daftar aplikasi terbaru, dan atur baterai ke "Tanpa batasan".' }),
-    bgInfo,
-    el('div', { class: 'chips' },
-      el('button', { type: 'button', class: 'chip', text: 'Izin tampil di atas aplikasi lain', onclick: bgOpen('overlay') }),
-      el('button', { type: 'button', class: 'chip', text: 'Baterai tanpa batasan', onclick: bgOpen('battery') }),
-      el('button', { type: 'button', class: 'chip', text: 'Alarm tepat waktu', onclick: bgOpen('exact') }),
-      el('button', { type: 'button', class: 'chip', text: '↻ Periksa izin', onclick: showBg }),
-      el('button', { type: 'button', class: 'chip', text: 'Uji 20 detik', onclick: bgTest }),
-    ),
+    el('div', { class: 'qperms' },
+      ...perms.map(permRow),
+      el('div', { class: 'qrow' }, el('span', { class: 'qlbl', text: 'Periksa izin' }), el('button', { type: 'button', class: 'qperm check', text: '↻ Periksa', onclick: showBg }))),
     el('div', { class: 'mact' },
       el('button', { type: 'button', class: 'btn-g', text: 'Batal', onclick: closeModal }),
       el('button', { type: 'button', class: 'btn sm', text: 'Simpan', onclick: save }),
     ),
   );
+  showBg();
 }
 
 // Pemicu cek terjadwal selain interval: sebelum jam tenang, sesudah jam tenang. Semua baru aktif setelah cek pertama manual.
