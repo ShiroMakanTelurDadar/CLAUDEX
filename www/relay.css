@@ -76,3 +76,16 @@
 .spool .rchip { padding: 10px 14px; border-radius: 999px; border-width: 2px; flex: none; }
 .spool .rchip.on { background: rgba(var(--sky-rgb), .18); }
 .rbox .rlog { min-height: 76px; max-height: 30vh; border-radius: 14px; font: 13px/1.5 var(--font, system-ui), sans-serif; color: var(--text); word-break: normal; overflow-wrap: anywhere; padding: 12px 14px; }
+
+/* Pilih jenis proyek (popup Proyek baru): dua kartu, judul di atas, deskripsi dan fungsi di bawahnya */
+.rtypes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+.rtcard {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px; text-align: left; color: inherit; min-width: 0;
+  border: 2px solid rgba(var(--sky-rgb), .6); border-radius: 4px; background: rgba(var(--ink-rgb), .35);
+}
+.rtcard.on { border-color: var(--sky); background: rgba(var(--sky-rgb), .16); box-shadow: 0 0 0 2px rgba(var(--sky-rgb), .3); }
+.rttitle { display: block; padding: 6px 4px; text-align: center; font-size: 17px; font-weight: 800; letter-spacing: .08em; border: 2px solid var(--sky); border-radius: 2px; }
+.rtbody { display: block; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; color: var(--text, inherit); }
+.rth, .rtp { display: block; }
+.rth { margin-top: 4px; font-weight: 800; letter-spacing: .08em; color: var(--sky-lt); }
+.rtbody .rth:first-child { margin-top: 0; }
