@@ -558,13 +558,42 @@
     await refreshJobs();
   }
 
-  // Pecah tahap yang gagal di 2 akun menjadi tahap lebih kecil (satu balasan teks berisi JSON), lalu lanjut seperti biasa
+  // Jendela pemberitahuan: pesan penting yang tidak boleh terlewat (toast bisa hilang sebelum terbaca)
+  function notice(title, msg) {
+    const m = modal(
+      el('b', { text: title }),
+      el('div', { class: 'hint2', style: 'white-space:pre-wrap;font-size:13px;line-height:1.5', text: msg }),
+      el('div', { class: 'rbtns' }, el('button', { type: 'button', class: 'btn sm rb', text: 'Mengerti', onclick: () => m.remove() })),
+    );
+    return m;
+  }
+
+  // Pecah tahap yang gagal menjadi tahap lebih kecil (satu balasan teks berisi JSON), lalu lanjut seperti biasa.
+  // Bisa dipakai untuk tahap gagal karena sebab apa pun (bukan hanya "gagal di 2 akun"): yang dipecah adalah tahap pertama yang belum selesai.
   async function splitStage(name) {
+    if (running) { notice('Proyek sedang berjalan', 'Tahap hanya bisa dipecah saat proyek berhenti. Ketuk ■ dulu, lalu ketuk ✂ Pecah tahap lagi.'); return; }
     const job = await loadJob(name);
-    if (!job || !job.split) { toast('Tidak ada tahap yang perlu dipecah.'); return; }
-    if (job.plan.steps.length >= maxStages()) { toast(`Sudah ${job.plan.steps.length} tahap (batas ${maxStages()}). Naikkan batas di Pengaturan estafet, atau tunggu reset / pakai akun berbayar.`, 8000); return; }
-    job.split.go = true; job.status = 'queued'; job.error = ''; job.stageFails = {};
+    if (!job) { notice('Proyek tidak ditemukan', 'File job.json proyek ini tidak terbaca.'); return; }
+    if (!job.plan) { notice('Belum ada rencana', 'Tahap baru bisa dipecah setelah rencana dibuat. Ketuk ▶ untuk membuat rencana lebih dulu.'); return; }
+    if (job.status !== 'failed') { notice('Tidak ada tahap gagal', `Status proyek sekarang: ${statusText(job)}. Pecah tahap hanya dipakai setelah proyek berhenti dengan status Gagal.`); return; }
+    if (!job.split) {
+      const i = job.plan.steps.findIndex((s) => (job.steps[s.id] || {}).status !== 'done');
+      if (i < 0) { notice('Semua tahap sudah selesai', 'Tidak ada tahap yang perlu dipecah.'); return; }
+      job.split = { index: i, why: job.error || `tahap ${job.plan.steps[i].id} gagal`, go: false };
+    }
+    if (job.plan.steps.length >= maxStages()) {
+      // Batas tahap tercapai: naikkan sedikit otomatis (maksimal batas keras), jangan berhenti diam-diam
+      const next = RC.clampSteps(maxStages() + 3);
+      if (next <= maxStages()) { notice('Batas tahap tercapai', `Proyek sudah ${job.plan.steps.length} tahap, batas maksimal ${maxStages()} sudah tidak bisa dinaikkan lagi. Tunggu limit reset, pakai akun berbayar, atau ulangi tahap ini dengan ▶.`); return; }
+      if (typeof settings !== 'undefined') { settings.maxStages = next; if (typeof saveSettings === 'function') saveSettings(); }
+      toast(`Batas tahap dinaikkan jadi ${next} supaya tahap bisa dipecah.`, 5000);
+    }
+    const idx = job.split.index;
+    job.split.go = true; job.status = 'queued'; job.error = ''; job.stageFails = {}; job.tries = Object.assign({}, job.tries, { split: 0 });
     await saveJob(job);
+    await logEv(name, 'split-start', { index: idx, tag: job.plan.steps[idx] ? job.plan.steps[idx].id : '' });
+    toast(`Memecah tahap ${job.plan.steps[idx] ? job.plan.steps[idx].id : idx + 1}...`, 4000);
+    await refreshJobs();
     await runJob(name);
   }
 
@@ -753,7 +782,7 @@
     const btns = [];
     if (isRun) btns.push(el('button', { type: 'button', class: 'btn-g rb', text: '■ Batal', onclick: () => cancelRun() }));
     else if (j.status !== 'done') btns.push(el('button', { type: 'button', class: 'btn sm rb', text: j.plan || j.status !== 'queued' ? '▶ Lanjut' : '▶ Mulai', onclick: () => runJob(j.name) }));
-    if (!isRun && j.split && j.status === 'failed') btns.push(el('button', { type: 'button', class: 'btn sm rb', text: '✂ Pecah tahap', onclick: () => splitStage(j.name) }));
+    if (!isRun && j.plan && j.status === 'failed') btns.push(el('button', { type: 'button', class: 'btn sm rb', text: '✂ Pecah tahap', onclick: () => splitStage(j.name) }));
     if (!isRun && j.status === 'waiting_manual') btns.push(el('button', { type: 'button', class: 'btn sm rb', text: '📥 Ambil hasil', onclick: () => collectManual(j.name) }));
     btns.push(
       el('button', { type: 'button', class: 'btn-g rb', text: '📄 Log', onclick: () => showLog(j.name) }),
