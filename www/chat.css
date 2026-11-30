@@ -151,3 +151,26 @@ body:has(#modal, #auth, .rmodal, .rdrawer.open, .hdrawer.open, .rbackdrop.show, 
 /* Keterangan proyek selesai (menggantikan gelembung "Bekerja di ...": tidak beranimasi) */
 .cpmsg.sys.fin { color: #6ee7b7; font-weight: 600; animation: none; }
 .cfbig { font-size: 13px; padding: 8px 10px; }
+
+/* Template brief proyek Doc (doctpl.js) */
+.dtpl { display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 6px; font-size: 13px; }
+.dtpl.off { opacity: .6; }
+.dtl { font-weight: 800; letter-spacing: .04em; margin-top: 6px; }
+.dti {
+  width: 100%; min-width: 0; padding: 8px 10px; border-radius: 6px; font-size: 13px; line-height: 1.4; color: inherit;
+  border: 1.5px solid rgba(var(--sky-rgb), .7); background: rgba(var(--ink-rgb), .55);
+}
+.dti::placeholder { color: var(--muted); font-style: italic; }
+.dta { resize: vertical; min-height: 48px; }
+.dts { width: auto; min-width: 58px; flex: none; font-weight: 800; font-size: 15px; padding: 6px 8px; }
+.dtrefs { display: flex; gap: 8px; align-items: stretch; }
+.dtrefs .dti:last-child { flex: 1; }
+.dtbox { display: flex; flex-direction: column; gap: 9px; padding: 10px; border-radius: 6px; border: 1.5px solid rgba(var(--sky-rgb), .7); background: rgba(var(--ink-rgb), .35); }
+.dtchk { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .03em; cursor: pointer; }
+.dtc { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--sky); }
+.dtbab { margin-top: 4px; padding-left: 14px; font-weight: 800; letter-spacing: .05em; font-size: 12.5px; }
+.dtnote { font-size: 10.5px; line-height: 1.35; font-weight: 700; color: #f87171; }
+.dtrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dtrow .dti:not(.dts) { width: 52%; flex: none; }
+.dtrl { font-weight: 700; flex: 1; min-width: 0; }
+.dtchk span { min-width: 0; overflow-wrap: anywhere; }
