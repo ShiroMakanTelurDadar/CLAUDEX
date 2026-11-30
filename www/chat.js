@@ -77,6 +77,10 @@
       case 'no-account': return 'Tidak ada akun yang bisa dipakai. Cek login akun.';
       case 'chat-del': return `Chat lama dihapus${acc}.`;
       case 'chat-del-fail': return `Gagal menghapus chat lama${acc} (percobaan ${o.try}).`;
+      case 'split-start': return `Memecah tahap ${o.tag || ''} jadi tahap yang lebih kecil...`;
+      case 'split-ok': return `Tahap berhasil dipecah. Rencana sekarang ${o.steps} langkah.`;
+      case 'stage-fail': return `Langkah ${o.tag} gagal di ${shortName(o.account || '')} (tanpa zip).`;
+      case 'no-zip': return `Langkah ${o.tag}: zip belum terunduh (percobaan ${o.try}).`;
       case 'cancelled': return 'Dibatalkan.';
       case 'done': return `Proyek selesai${o.total ? ` · total ${RC.fmtDur(o.total)} (kerja ${RC.fmtDur(o.work)}${o.wait >= 1000 ? ', tunggu limit ' + RC.fmtDur(o.wait) : ''})` : ''}.`;
       case 'failed': return 'Gagal: ' + (o.msg || '');
@@ -119,7 +123,7 @@
       if (o.ev === 'created' || o.ev === 'plan') { if (o.ev === 'plan') { /* ringkasan rencana sudah jadi gelembung sendiri */ } continue; }
       const line = logLine(o);
       if (!line) continue;
-      kids.push(el('div', { class: `cpmsg sys ${/Gagal|Error|limit|belum/i.test(line) ? 'warn' : ''}`, text: `${hhmm(o.t)}  ${line}` }));
+      kids.push(el('div', { class: `cpmsg sys ${/Gagal|Error|limit|belum/i.test(line) ? 'warn' : ''}${o.ev === 'done' ? ' fin' : ''}`, text: `${hhmm(o.t)}  ${o.ev === 'done' ? '✓ ' : ''}${line}` }));
       if (o.ev === 'result') {
         seq++;
         const raw = rawBySeq.get(seq);
@@ -130,7 +134,13 @@
         }
       }
     }
-    if (running()) {
+    const finished = !!(job && (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'));
+    if (job && job.status === 'done' && !shown.some((o) => o.ev === 'done')) {
+      // Proyek lama tanpa catatan "done": tetap tampilkan keterangan selesai
+      const lastT = evs.length ? evs[evs.length - 1].t : Date.now();
+      kids.push(el('div', { class: 'cpmsg sys fin', text: `${hhmm(lastT)}  ✓ Proyek selesai.` }));
+    }
+    if (running() && !finished) {
       waitEl = el('div', { class: 'cpmsg ai wait', text: `Bekerja${job && job.lastAccount ? ' di ' + shortName(job.lastAccount) : ''}...` });
       kids.push(waitEl);
       liveBusy = false; liveSig = '';
@@ -143,7 +153,7 @@
   // Kemajuan langsung: salinan balasan Claude yang sedang mengalir di sesi tersembunyi + fase + lama. Hanya mengubah teks satu gelembung.
   const FASE = { 'tunggu-composer': 'membuka chat', siap: 'siap', loginHelp: 'menyambung', unggah: 'mengunggah lampiran', kirim: 'mengirim prompt', kerja: 'Claude menulis', unduh: 'mengunduh zip', data: 'mengambil data chat' };
   async function liveUpdate() {
-    if (liveBusy || !waitEl || !running() || !shown(page)) return;
+    if (liveBusy || !waitEl || !running() || !shown(page) || (job && (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'))) return;
     const G = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
     if (!G || !G.workLive) return;
     liveBusy = true;
@@ -201,7 +211,7 @@
     actBtn.setAttribute('aria-label', run ? 'Batalkan proyek' : 'Mulai / lanjutkan proyek');
     actBtn.classList.toggle('stop', run);
     moreBtn.disabled = !has;
-    if (splitB) { const ok = !!(job && job.split && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
+    if (splitB) { const ok = !!(job && job.plan && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
     const locked = !!(job && job.plan);
     inputEl.disabled = locked;
     inputEl.placeholder = locked ? 'rencana sudah dibuat' : 'kolom chat (brief proyek)';
@@ -297,7 +307,7 @@
         const kids = [];
         if (fin) {
           kids.push(el('div', { class: 'cfnone', text: '★ Hasil akhir' }), fileRow(fin, 'out'));
-          kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '⬇ Unduh hasil akhir ke perangkat', onclick: () => exportOne(fin.path) }));
+          kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '↓ Unduh', 'aria-label': 'Unduh hasil akhir ke penyimpanan perangkat', onclick: () => exportOne(fin.path) }));
         }
         if (rest.length) {
           if (fin) {
@@ -679,10 +689,9 @@
     const t = e.touches[0];
     if (swipeBlocked(e.target)) return;
     const top = topPage();
-    // Di atas banner akun, geser ke kiri = hapus akun (app.js), bukan buka daftar proyek. Buka daftar proyek: geser di luar banner atau dari tepi kanan.
-    if (!top && e.target.closest && e.target.closest('.acc') && t.clientX < window.innerWidth - 24) return;
-    if (!top) sw = { x: t.clientX, y: t.clientY, mode: 'open', locked: false, w: window.innerWidth, p: null };
-    else if (t.clientX <= EDGE || (e.target.closest && e.target.closest('.cphead'))) sw = { x: t.clientX, y: t.clientY, mode: 'close', locked: false, w: window.innerWidth, p: top };
+    // Halaman utama: daftar proyek hanya dibuka lewat gagang di tepi kanan (lihat bagian Gagang di bawah), bukan geser dari mana saja.
+    if (!top) return;
+    if (t.clientX <= EDGE || (e.target.closest && e.target.closest('.cphead'))) sw = { x: t.clientX, y: t.clientY, mode: 'close', locked: false, w: window.innerWidth, p: top };
   }, { passive: true });
 
   document.addEventListener('touchmove', (e) => {
@@ -760,7 +769,7 @@
       msgsEl,
       el('div', { class: 'cbar' }, inputEl, sendBtn));
 
-    splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: () => { if (curName) R().splitStage(curName); } });
+    splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: async () => { if (!curName) { toast('Pilih proyek dulu.'); return; } try { await R().splitStage(curName); } catch (e) { toast('Pecah tahap gagal: ' + ((e && e.message) || e), 7000); } setTimeout(refreshAll, 300); } });
     const side = el('aside', { class: 'cside', 'aria-label': 'Panel' },
       checkB, baitB, splitB,
       el('div', { class: 'cpanel' },
@@ -793,6 +802,73 @@
     listPage = el('div', { class: 'chatpage projpage', role: 'dialog', 'aria-label': 'Daftar proyek estafet' }, col);
     document.body.append(listPage);
   }
+
+  // ---------- Gagang di tepi kanan halaman utama ----------
+  // Lingkaran tipis (nyaris transparan) bertanda panah kiri. Harus disentuh LALU digeser ke kiri untuk membuka daftar proyek estafet;
+  // sekadar ketuk tidak membuka apa pun. Selama disentuh, lapisan pelindung menutup seluruh halaman utama supaya tidak ada tombol / kartu
+  // yang ikut tersentuh, dan gulir halaman ditahan.
+  function buildHandle() {
+    if (document.getElementById('pgHandle')) return;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.6'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M19 12H5M11 6l-6 6 6 6');
+    svg.append(path);
+    const h = el('div', { id: 'pgHandle', class: 'pghandle', role: 'button', 'aria-label': 'Sentuh dan geser ke kiri untuk membuka halaman estafet' }, svg);
+    const shield = el('div', { id: 'pgShield', class: 'pgshield' });
+    document.body.append(shield, h);
+
+    let d = null;   // { id, x0, y0, t0, dx, moved, w }
+    const begin = (e) => {
+      if (d || topPage() || swipeBlocked(h)) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      d = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), dx: 0, moved: false, w: window.innerWidth };
+      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+      shield.classList.add('on');
+      h.classList.add('held');
+      e.preventDefault();
+    };
+    const move = (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      d.dx = e.clientX - d.x0;
+      if (!d.moved) {
+        if (Math.abs(d.dx) < 8) { e.preventDefault(); return; }
+        if (d.dx > 0) { e.preventDefault(); return; }   // ke kanan: abaikan
+        d.moved = true;
+        prepareList();
+        document.body.classList.remove('chat-settled');
+        listPage.classList.add('drag');
+      }
+      const x = Math.max(0, d.w + Math.min(0, d.dx));
+      listPage.style.transform = `translateX(${x}px)`;
+      h.style.transform = `translateX(${Math.min(0, d.dx)}px)`;
+      e.preventDefault();
+    };
+    const finish = (e, cancelled) => {
+      if (!d || (e && e.pointerId !== d.id)) return;
+      const s = d; d = null;
+      try { h.releasePointerCapture(s.id); } catch (_) {}
+      shield.classList.remove('on');
+      h.classList.remove('held');
+      h.style.transform = '';
+      if (!s.moved) return;   // hanya disentuh / diketuk: tidak terjadi apa-apa
+      const dt = Math.max(1, Date.now() - s.t0);
+      const far = -s.dx > s.w * 0.25 || (-s.dx > 60 && -s.dx / dt > 0.6);
+      listPage.classList.remove('drag');
+      listPage.style.transform = '';
+      if (!cancelled && far) openList();
+      else { settle(listPage); }
+    };
+    h.addEventListener('pointerdown', begin);
+    h.addEventListener('pointermove', move);
+    h.addEventListener('pointerup', (e) => finish(e, false));
+    h.addEventListener('pointercancel', (e) => finish(e, true));
+    h.addEventListener('lostpointercapture', (e) => finish(e, true));
+    h.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Dari tepi kanan layar: sentuh area sempit di tepi juga cukup (target sentuh lebih besar dari lingkarannya)
+  }
+  buildHandle();
 
   window.ChatPage = { open: openList, close: closeList };
 })();
