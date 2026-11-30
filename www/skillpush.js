@@ -13,6 +13,14 @@
   const TIMEOUT = 150000;
   const SKILL_EXT_RE = /\.(skill|zip|md)$/i;   // format yang diterima claude.ai: .skill, .zip, .md (.skill tidak harus zip)
   let busy = false, cancelReq = false;
+  const LOG_KEY = 'cam_skill_log';   // { 'nama-skill': { at: ms, accounts: [nama akun] } } — catatan pemasangan yang berhasil lewat aplikasi ini
+  const readLog = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '{}') || {}; } catch (_) { return {}; } };
+  const writeLog = (o) => { try { localStorage.setItem(LOG_KEY, JSON.stringify(o)); } catch (_) {} };
+  const noteInstall = (skill, accName) => {
+    const o = readLog(); const e = o[skill] || { at: 0, accounts: [] };
+    e.at = Date.now(); if (!e.accounts.includes(accName)) e.accounts.push(accName);
+    o[skill] = e; writeLog(o);
+  };
 
   const ready = () => { const G = g(); return !!(typeof native !== 'undefined' && native && G && G.bait && G.projWrite && R() && R().ready()); };
 
@@ -55,7 +63,7 @@
   function open() {
     if (!ready()) { toast('Butuh APK terbaru.'); return; }
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
-    const outEl = el('pre', { class: 'rlog', text: 'Pilih file .skill (atau .zip / .md), pilih akun, lalu Pasang. Akun diproses satu per satu di belakang layar.' });
+    const outEl = el('pre', { class: 'rlog', text: 'pilih file (.skill / .Zip / .md) untuk dipasang pada semua akun yang terpilih' });
     const nameEl = el('div', { class: 'hint2', text: '' });
     let chosen = null;
     const okSet = new Set();   // akun yang sudah terpasang di sesi popup ini (tidak diulang)
@@ -71,7 +79,7 @@
       catch (err) { chosen = null; nameEl.textContent = 'Gagal menyimpan: ' + ((err && err.message) || err); }
     } });
     let pool = accounts.filter((a) => !(a.check && a.check.state === 'loggedout')).map((a) => a.id);
-    const poolEl = el('div', { class: 'rpool' });
+    const poolEl = el('div', { class: 'rpool spool' });
     const paint = () => poolEl.replaceChildren(...accounts.map((a) => {
       const on = pool.includes(a.id);
       const out = a.check && a.check.state === 'loggedout';
@@ -83,14 +91,23 @@
     const startB = el('button', { type: 'button', class: 'btn sm rb', text: 'Pasang' });
     describe();
     R().fs.list(SKILL_DIR).then((l) => { const f = (l || []).find((x) => SKILL_EXT_RE.test(x.path)); if (f && !chosen) { chosen = { path: SKILL_DIR + '/' + f.path, name: f.path, size: f.size || 0 }; describe(); } }).catch(() => {});
+    const showList = () => {
+      const log = readLog(); const names = Object.keys(log).sort((a, b) => log[b].at - log[a].at);
+      const fmt = (t) => { const d = new Date(t); const p2 = (n) => String(n).padStart(2, '0'); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}.${p2(d.getMinutes())}`; };
+      const lines = names.length
+        ? names.map((n) => `• ${n}\n   ${fmt(log[n].at)} · ${log[n].accounts.map(shortName).join(', ')}`)
+        : ['Belum ada catatan. Skill yang berhasil dipasang lewat aplikasi ini akan tercatat di sini.'];
+      outEl.textContent = 'Skill yang pernah dipasang lewat aplikasi:\n\n' + lines.join('\n');
+    };
     const m = R().modal(
-      el('b', { text: '🧩 Pasang skill ke akun' }),
-      el('div', { class: 'rbtns' },
+      el('b', { class: 'stitle', text: '🧩 Pasang skill ke akun' }),
+      el('div', { class: 'rbtns sbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Pilih file .skill', onclick: () => fileIn.click() }),
         el('button', { type: 'button', class: 'btn-g rb', text: 'Buang file', onclick: async () => { if (busy) return; await dropFile(); okSet.clear(); toast('File sementara dihapus.'); } }),
+        el('button', { type: 'button', class: 'btn-g rb', text: 'List skill', onclick: showList }),
       ), fileIn, nameEl,
-      el('div', { class: 'hint2', text: 'Akun yang dipakai (belum login dilewati):' }), poolEl,
-      el('label', { class: 'hint2' }, forceCb, ' Coba timpa kalau skill sudah ada (untuk naik versi)'),
+      el('div', { class: 'slabel', text: 'Pilih akun (akun yang belum login akan di lewati)' }), poolEl,
+      el('label', { class: 'slabel scheck' }, forceCb, el('span', { text: 'Timpa skill yang sudah terpasang/update file skill' })),
       el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins/new/upload (cadangan: claude.ai/plugins > Add > Upload plugin). Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi).' }),
       outEl,
       el('div', { class: 'rbtns' },
@@ -116,7 +133,7 @@
           lines.push(`(${i + 1}/${list.length}) ${shortName(a.name)} ...`); show();
           const r = await installOne(a, chosen, skillName, forceCb.checked);
           lines[lines.length - 1] = `(${i + 1}/${list.length}) ${shortName(a.name)}: ${r.label}${r.detail ? ' · ' + r.detail : ''}`;
-          if (r.ok) okSet.add(a.id);
+          if (r.ok) { okSet.add(a.id); noteInstall(skillName, a.name); }
           if (!r.ok && r.cards) lines.push('   ' + String(r.cards).slice(0, 260));
           show();
           if (r.kind === 'busy') { lines.push('Sesi tersembunyi sedang dipakai. Berhenti.'); break; }
