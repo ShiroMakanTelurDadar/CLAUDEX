@@ -173,11 +173,34 @@
       return RC.buildPlanPrompt(brief, await readInFiles(job.name, job.type), { maxSteps: maxStages(), hint: hintFor(job), type: job.type });
     }
     if (cur.kind === 'split') return RC.buildSplitPrompt(job.plan, cur.index, job.split && job.split.why, Math.max(2, Math.min(5, maxStages() - job.plan.steps.length + 1)));
+    return stepPromptText(job, cur.step, cur.index, RC.buildProgress(job.name, job.plan, job.steps), await readInFiles(job.name, job.type), await fs.read(jp(job.name, 'In/brief.md')) || '');
+  }
+  // Satu-satunya tempat prompt tahap disusun: dipakai promptFor (JS) dan chainSpecFor (prompt untuk native), supaya keduanya tidak bisa berbeda
+  function stepPromptText(job, step, index, progress, inFiles, brief) {
     return RC.buildStepPrompt({
-      plan: job.plan, step: cur.step, index: cur.index, inFiles: await readInFiles(job.name, job.type), hint: hintFor(job), type: job.type,
-      prevZip: cur.index > 0 ? job.plan.steps[cur.index - 1].zip : '',
-      progress: RC.buildProgress(job.name, job.plan, job.steps), brief: await fs.read(jp(job.name, 'In/brief.md')) || '',
+      plan: job.plan, step, index, inFiles, hint: hintFor(job), type: job.type,
+      prevZip: index > 0 ? job.plan.steps[index - 1].zip : '', progress, brief,
     });
+  }
+  // Spesifikasi untuk native: prompt tahap-tahap berikutnya (bagian PROGRES diisi native dari hasil tahap sebelumnya) dan syarat perangkat
+  const PROGRESS_PLACE = '@@PROGRESS@@';
+  async function chainSpecFor(job, cur, a) {
+    if (cur.kind !== 'step' || !job.plan) return null;
+    if (typeof settings !== 'undefined' && settings.relayNative === false) return null;
+    if (!g().deviceState) return null;   // APK lama
+    const inFiles = await readInFiles(job.name, job.type);
+    const brief = await fs.read(jp(job.name, 'In/brief.md')) || '';
+    const prompts = {};
+    for (let i = cur.index + 1; i < job.plan.steps.length; i++) {
+      const s = job.plan.steps[i];
+      prompts[s.id] = stepPromptText(job, s, i, PROGRESS_PLACE, inFiles, brief);
+    }
+    const st = typeof settings !== 'undefined' ? settings : {};
+    return {
+      project: job.name, accountId: a.id, accountName: a.name, url: CLAUDE_URL, step: cur.step.id, zip: cur.step.zip,
+      timeoutMs: STEP_TIMEOUT, prompts, wifi: !!st.relayWifi, charge: !!st.relayCharge,
+      meteredMb: st.relayMeteredMb != null ? Number(st.relayMeteredMb) || 0 : 5,
+    };
   }
   const writeProgress = (job) => fs.write(jp(job.name, 'State/progress.md'), RC.buildProgress(job.name, job.plan, job.steps));
 
@@ -260,11 +283,11 @@
     renderList();
 
     while (!run.cancel) {
-      const cur = curStep(job);
+      let cur = curStep(job);
       if (!cur) {
         job.status = 'done'; await saveJob(job);
         { const v = RC.timerView(job, Date.now()); await logEv(name, 'done', v ? { total: v.total, work: v.work, wait: v.wait } : {}); }
-        await notifyNow(`Proyek "${name}" selesai`, 'Semua tahap sudah dikerjakan. Zip terakhir = hasil akhir.', name);
+        if (!job.doneNotified) await notifyNow(`Proyek "${name}" selesai`, 'Semua tahap sudah dikerjakan. Zip terakhir = hasil akhir.', name);
         return;
       }
       const cond = await deviceOk();
@@ -289,7 +312,7 @@
         return;
       }
       const a = pick.account;
-      const tag = cur.kind === 'step' ? cur.step.id : cur.kind;
+      let tag = cur.kind === 'step' ? cur.step.id : cur.kind;
       await logEv(name, 'pick', { tag, account: a.name, skip: [...skip].length });
       const prompt = await promptFor(job, cur);
       let uploads = [];
@@ -309,18 +332,43 @@
 
       let res;
       const t0 = Date.now();
+      let chain = null;
+      try { chain = await chainSpecFor(job, cur, a); } catch (_) { chain = null; }
       try {
         res = await G.bait({
           accountId: a.id, url: CLAUDE_URL, mode: 'work', command: prompt, uploads,
           expect: cur.kind === 'step' ? cur.step.zip : '', timeoutMs: cur.kind === 'step' ? STEP_TIMEOUT : PLAN_TIMEOUT,
+          ...(chain ? { chain } : {}),
         });
       } catch (e) { res = { state: 'fail', text: 'why:error ' + ((e && e.message) || e) }; }
       res.ms = Date.now() - t0;
       try {
         // Jeda di luar sesi halaman: lagMulai = dari perintah dikirim sampai halaman mulai, lagHasil = dari halaman selesai sampai hasil diterima JS (detik)
         const m = /t0=(\d+); t1=(\d+)/.exec(String(res.diag || ''));
-        if (m) { res.lagStart = Math.round((+m[1] - t0) / 1000); res.lagEnd = Math.round((Date.now() - +m[2]) / 1000); }
+        if (m && !res.chain) { res.lagStart = Math.round((+m[1] - t0) / 1000); res.lagEnd = Math.round((Date.now() - +m[2]) / 1000); }
       } catch (_) {}
+      if (res.chain) {
+        // Native menyelesaikan satu tahap atau lebih di latar belakang (JS beku saat layar mati). job.json sudah diperbarui native.
+        const ch = res.chain;
+        job = (await loadJob(name)) || job;
+        job.stats = job.stats || { runs: [], streak: {} }; job.stageFails = job.stageFails || {};
+        // Waktu beku (layar mati, menunggu JS bangun) bukan waktu kerja: tutup segmen di jam tahap terakhir, mulai lagi dari sekarang
+        try { RC.timerTick(job, ch.lastAt || Date.now()); if (job.timer && job.timer.mode) job.timer.since = Date.now(); } catch (_) {}
+        await logEv(name, 'native-chain', { steps: (ch.done || []).length, finished: !!ch.finished, why: ch.why || '' });
+        if (res.state === 'chain-handback') {
+          await saveJob(job);
+          if (ch.lastUrl) { try { await trimChats(run, a, ch.lastUrl, name); } catch (e) { await logEv(name, 'trim-err', { msg: String((e && e.message) || e).slice(0, 120) }); } }
+          if (run.cancel) break;
+          renderList();
+          continue;
+        }
+        // Hasil terakhir bukan tahap sukses (limit, gagal, zip tidak ada...): proses seperti biasa untuk tahap yang kini aktif
+        res.ms = ch.lastMs || res.ms;
+        const c2 = curStep(job);
+        if (!c2) { await saveJob(job); continue; }
+        cur = c2;
+        tag = cur.kind === 'step' ? cur.step.id : cur.kind;
+      }
       if (res.error === 'cancel' || run.cancel) break;
       if (res.error === 'busy') {
         job.status = 'queued'; job.error = 'Sesi tersembunyi sedang dipakai proses lain. Coba lagi sebentar.';
@@ -464,7 +512,7 @@
     let got = false;
     try { got = await takeZip(job, cur.step, res); } catch (e) { await logEv(name, 'zip-err', { msg: String((e && e.message) || e) }); }
     // Balasan selesai tapi zip belum terunduh: coba ambil lagi dari chat yang sama (tanpa kirim ulang prompt, jatah akun tidak terbuang)
-    if (!got && (state === 'done' || state === 'paused') && CHAT_RE.test(res.url || '')) {
+    if (!got && (state === 'done' || state === 'paused') && !res.nativeCollect && CHAT_RE.test(res.url || '')) {
       try {
         const r2 = await g().bait({ accountId: a.id, url: res.url, mode: 'collect', expect: cur.step.zip, timeoutMs: 120000 });
         await logEv(name, 'collect', { tag, state: r2.state, dl: (r2.downloads || []).length, cards: String(r2.cards || '').slice(0, 400) });
@@ -976,15 +1024,21 @@
     };
     const w = mk('Jalankan tahap hanya saat tersambung Wi-Fi', 'relayWifi');
     const c = mk('Jalankan tahap hanya saat sedang mengisi daya', 'relayCharge');
+    const nb = el('input', { type: 'checkbox' });
+    nb.checked = settings.relayNative !== false;
+    const nbRow = el('label', { class: 'hint2' }, nb, ' Lanjutkan tahap di latar belakang saat layar mati (tanpa menunggu layar menyala)');
+    const mb = el('input', { type: 'number', min: '0', max: '100', value: String(settings.relayMeteredMb != null ? settings.relayMeteredMb : 5), class: 'tsel' });
     const m = modal(
       el('b', { text: 'Pengaturan estafet' }),
-      el('div', { class: 'hint2', text: 'Maksimal tahap per proyek (bawaan 10, tahap dijalankan satu per satu):' }), mx, w.row, c.row,
+      el('div', { class: 'hint2', text: 'Maksimal tahap per proyek (bawaan 10, tahap dijalankan satu per satu):' }), mx, w.row, c.row, nbRow,
+      el('div', { class: 'hint2', text: 'Batas ukuran zip yang boleh diunggah lewat data seluler saat berjalan di latar belakang, dalam MB (0 = tanpa batas, bawaan 5). Di Wi-Fi tidak dibatasi:' }), mb,
       el('div', { class: 'hint2', text: 'Saat menunggu reset limit tidak ada polling: hanya alarm sistem dan notifikasi persisten.' }),
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Batal', onclick: () => m.remove() }),
         el('button', { type: 'button', class: 'btn sm rb', text: 'Simpan', onclick: () => {
           settings.maxStages = RC.clampSteps(mx.value);
           settings.relayWifi = w.cb.checked; settings.relayCharge = c.cb.checked;
+          settings.relayNative = nb.checked; settings.relayMeteredMb = Math.max(0, Math.min(100, Number(mb.value) || 0));
           if (typeof saveSettings === 'function') saveSettings();
           m.remove(); toast('Pengaturan estafet disimpan.');
         } }),
