@@ -257,6 +257,12 @@ public class MainActivity extends BridgeActivity {
             call.resolve();
         }
 
+        // Status perangkat: Wi-Fi, sedang mengisi daya, data seluler (dipakai syarat "hanya saat Wi-Fi / mengisi daya")
+        @PluginMethod
+        public void deviceState(PluginCall call) {
+            call.resolve(DeviceInfo.read(getContext().getApplicationContext()));
+        }
+
         // Pancingan satu akun di sesi tersembunyi.
         // mode "send"  : buka chat baru, kirim "Hi", tunggu kalimat balasan Claude, laporkan limit / free
         // mode "verify": buka chat pancingan (url), baca status limit di dalamnya
@@ -284,11 +290,15 @@ public class MainActivity extends BridgeActivity {
             final String command = call.getString("command", "");
             Integer t = call.getInt("timeoutMs", 240000);
             final int timeout = t == null ? 240000 : t;
+            // Estafet di latar belakang: kalau JS menyertakan "chain", native boleh menyelesaikan tahap-tahap berikutnya sendiri
+            // saat aplikasi di belakang (lihat NativeChain). Tanpa "chain" perilaku sama seperti biasa.
+            final NativeChain chain = "work".equals(mode) ? NativeChain.create(getContext().getApplicationContext(), call, call.getObject("chain"), projRoot()) : null;
             GeckoActivity.runBait(getContext().getApplicationContext(), accountId, url, mode, command, timeout,
                     new CheckCallback() {
                         @Override
                         public void done(JSObject res) {
-                            call.resolve(res);
+                            if (chain != null) chain.onResult(res);
+                            else call.resolve(res);
                         }
                     });
         }
@@ -733,6 +743,672 @@ public class MainActivity extends BridgeActivity {
             }
             wake = null;
             super.onDestroy();
+        }
+    }
+
+    // ======== Status perangkat (Wi-Fi, charger, data seluler) ========
+    public static class DeviceInfo {
+        static JSObject read(Context c) {
+            boolean known = false, wifi = false, metered = false, charging = false;
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    metered = cm.isActiveNetworkMetered();
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        android.net.Network n = cm.getActiveNetwork();
+                        android.net.NetworkCapabilities nc = n == null ? null : cm.getNetworkCapabilities(n);
+                        wifi = nc != null && (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                                || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+                    } else {
+                        android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+                        wifi = ni != null && ni.getType() == android.net.ConnectivityManager.TYPE_WIFI;
+                    }
+                    known = true;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Intent b = c.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (b != null) {
+                    int plug = b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+                    int st = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                    charging = plug != 0 || st == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                            || st == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                }
+            } catch (Throwable ignored) {
+            }
+            JSObject r = new JSObject();
+            r.put("known", known);
+            r.put("wifi", wifi);
+            r.put("charging", charging);
+            r.put("metered", metered);
+            return r;
+        }
+    }
+
+    // ======== Teks estafet (cermin relay-core.js dan relay.js; hanya java.*, supaya bisa diuji terpisah) ========
+    public static class RelayText {
+        private static final java.util.regex.Pattern OPEN = java.util.regex.Pattern.compile("^(`{3,})([\\w+.#-]*)\\s*$");
+
+        // Teks terbaik satu hasil: balasan akhir kalau selesai, kalau tidak salinan parsial (cermin bestText di relay.js)
+        static String bestText(String state, String text, String partial) {
+            String p = partial == null ? "" : partial;
+            if ("limit".equals(state)) return p;
+            String t = text == null ? "" : text;
+            if (t.startsWith("why:")) t = "";
+            return t.length() >= p.length() ? t : p;
+        }
+
+        // Blok terakhir berbahasa "state" yang utuh (cermin extractState di relay-core.js)
+        static String extractState(String md) {
+            if (md == null) return "";
+            String[] lines = md.split("\n", -1);
+            String last = "";
+            int i = 0;
+            while (i < lines.length) {
+                java.util.regex.Matcher m = OPEN.matcher(lines[i]);
+                if (!m.find()) {
+                    i++;
+                    continue;
+                }
+                String fence = m.group(1);
+                String lang = m.group(2).toLowerCase(Locale.ROOT);
+                java.util.regex.Pattern close = java.util.regex.Pattern.compile("^`{" + fence.length() + ",}\\s*$");
+                StringBuilder body = new StringBuilder();
+                boolean complete = false;
+                int j = i + 1;
+                for (; j < lines.length; j++) {
+                    if (close.matcher(lines[j]).find()) {
+                        complete = true;
+                        break;
+                    }
+                    if (j > i + 1) body.append('\n');
+                    body.append(lines[j]);
+                }
+                if (complete && "state".equals(lang)) {
+                    String s = body.toString().trim();
+                    last = s.length() > 1500 ? s.substring(0, 1500) : s;
+                }
+                i = complete ? j + 1 : lines.length;
+            }
+            return last;
+        }
+
+        // steps: tiap elemen {id, title, zip, status, note} (cermin buildProgress di relay-core.js)
+        static String buildProgress(String name, java.util.List<String[]> steps) {
+            ArrayList<String> lines = new ArrayList<String>();
+            lines.add("# Progres: " + name);
+            lines.add("");
+            for (String[] s : steps) {
+                lines.add("- " + ("done".equals(s[3]) ? "[x]" : "[ ]") + " " + s[0] + " " + s[1] + " \u2014 zip: " + s[2]);
+            }
+            boolean header = false;
+            for (String[] s : steps) {
+                if (s[4] == null || s[4].isEmpty()) continue;
+                if (!header) {
+                    lines.add("");
+                    lines.add("## Catatan dari tahap selesai");
+                    header = true;
+                }
+                lines.add("- " + s[0] + ": " + s[4].replaceAll("\n+", " / "));
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) sb.append('\n');
+                sb.append(lines.get(i));
+            }
+            return sb.toString();
+        }
+    }
+
+    // ======== Estafet di latar belakang (tingkat A) ========
+    // Dipakai saat aplikasi di belakang / layar mati: JavaScript tampilan utama dibekukan Android, jadi hasil satu tahap baru diterima
+    // JS saat layar menyala. Di sini native menangani jalur lancar sendiri (zip terunduh -> simpan -> tahap berikutnya, akun yang sama).
+    // Kejadian lain (limit, gagal, zip tidak ada, syarat Wi-Fi/charger, aplikasi dibuka) diserahkan kembali ke JS lewat hasil bait.
+    public static class NativeChain {
+        private static final java.util.regex.Pattern CHAT_RE = java.util.regex.Pattern.compile("^https://claude\\.ai/chat/[0-9a-fA-F-]{36}");
+        private static final String PLACE = "@@PROGRESS@@";
+
+        private final Context ctx;
+        private final PluginCall call;
+        private final File root;
+        private final String project, accountId, accountName, url;
+        private final int timeoutMs;
+        private final JSONObject prompts;
+        private final boolean needWifi, needCharge;
+        private final double meteredMb;
+        private final JSArray done = new JSArray();
+        private String curId, curZip;
+        private long attemptStart, lastAt = 0, lastMs = 0;
+        private String lastUrl = "";
+        private boolean collectTried = false, finished = false, closed = false;
+
+        private NativeChain(Context ctx, PluginCall call, JSObject ch, File root) {
+            this.ctx = ctx;
+            this.call = call;
+            this.root = root;
+            project = ch.optString("project", "");
+            accountId = ch.optString("accountId", "");
+            accountName = ch.optString("accountName", "");
+            url = ch.optString("url", "https://claude.ai/new");
+            timeoutMs = ch.optInt("timeoutMs", 2400000);
+            JSONObject p = ch.optJSONObject("prompts");
+            prompts = p == null ? new JSONObject() : p;
+            needWifi = ch.optBoolean("wifi", false);
+            needCharge = ch.optBoolean("charge", false);
+            meteredMb = ch.optDouble("meteredMb", 5);
+            curId = ch.optString("step", "");
+            curZip = ch.optString("zip", "");
+            attemptStart = System.currentTimeMillis();
+        }
+
+        static NativeChain create(Context ctx, PluginCall call, JSObject ch, File root) {
+            try {
+                if (ch == null || root == null) return null;
+                String proj = ch.optString("project", "");
+                if (proj.isEmpty() || proj.contains("..") || proj.startsWith("/") || proj.contains("\\")) return null;
+                if (ch.optString("step", "").isEmpty() || ch.optString("zip", "").isEmpty() || ch.optString("accountId", "").isEmpty()) return null;
+                return new NativeChain(ctx, call, ch, root);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        // Hasil satu percobaan bait diterima (thread utama): proses di thread sendiri supaya UI tidak tersendat
+        void onResult(final JSObject res) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        process(res, null);
+                    } catch (Throwable t) {
+                        finish(res, "galat native: " + t.getMessage());
+                    }
+                }
+            }, "native-chain").start();
+        }
+
+        private void process(JSObject res, JSObject collected) throws Exception {
+            long now = System.currentTimeMillis();
+            if (collected == null) lastMs = now - attemptStart;
+            String state = res.optString("state", "fail");
+            boolean bg = !GeckoActivity.sHostVisible;
+            // Hanya hasil "selesai" yang bersih dan hanya saat aplikasi di belakang. Selain itu: jalur JS seperti biasa.
+            if (!bg || !"done".equals(state) || !res.optString("error", "").isEmpty() || res.optBoolean("timedOut", false)
+                    || !res.optString("upload", "").isEmpty()) {
+                finish(res, "");
+                return;
+            }
+            JSONObject src = collected != null ? collected : res;
+            JSONObject picked = pickZip(src);
+            if (picked == null) {
+                // Balasan selesai tapi zip belum terunduh: ambil lagi dari chat yang sama (tanpa kirim ulang prompt), satu kali
+                if (!collectTried && CHAT_RE.matcher(res.optString("url", "")).find()) {
+                    collectTried = true;
+                    startCollect(res);
+                    return;
+                }
+                if (collected != null) {
+                    res.put("nativeCollect", true);
+                    String c2 = collected.optString("cards", "");
+                    if (!c2.isEmpty()) res.put("cards", c2);
+                }
+                finish(res, "");
+                return;
+            }
+            commit(res, src, picked);
+        }
+
+        private void startCollect(final JSObject res) {
+            GeckoActivity.sNextUploads = new ArrayList<String>();
+            GeckoActivity.sNextExpect = curZip;
+            GeckoActivity.sProjRoot = root;
+            GeckoActivity.runBait(ctx, accountId, res.optString("url", ""), "collect", "", 120000, new CheckCallback() {
+                @Override
+                public void done(final JSObject r2) {
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (!r2.optString("error", "").isEmpty()) {
+                                    finish(res, "");
+                                    return;
+                                }
+                                process(res, r2);
+                            } catch (Throwable t) {
+                                finish(res, "galat native: " + t.getMessage());
+                            }
+                        }
+                    }, "native-chain").start();
+                }
+            });
+        }
+
+        private JSONObject pickZip(JSONObject r) {
+            JSONArray a = r.optJSONArray("downloads");
+            if (a == null) return null;
+            ArrayList<JSONObject> zs = new ArrayList<JSONObject>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject d = a.optJSONObject(i);
+                if (d != null && d.optBoolean("zip", false) && d.optLong("size", 0) > 100) zs.add(d);
+            }
+            if (zs.isEmpty()) return null;
+            String base = curZip.toLowerCase(Locale.ROOT);
+            if (base.endsWith(".zip")) base = base.substring(0, base.length() - 4);
+            JSONObject pick = zs.get(zs.size() - 1);
+            for (JSONObject d : zs) if (d.optString("name", "").toLowerCase(Locale.ROOT).contains(base)) pick = d;
+            return pick;
+        }
+
+        // Zip diterima: simpan ke Out/, perbarui job.json, progress.md, log, daftar chat. Lalu tahap berikutnya (kalau boleh).
+        private void commit(JSObject res, JSONObject src, JSONObject picked) throws Exception {
+            long now = System.currentTimeMillis();
+            File jf = new File(root, project + "/State/job.json");
+            if (!jf.isFile()) {
+                finish(res, "");
+                return;
+            }
+            JSONObject job = new JSONObject(readText(jf));
+            JSONObject plan = job.optJSONObject("plan");
+            JSONObject steps = job.optJSONObject("steps");
+            JSONObject split = job.optJSONObject("split");
+            JSONObject step = plan == null ? null : findStep(plan, curId);
+            if (plan == null || steps == null || step == null || (split != null && split.optBoolean("go", false))) {
+                finish(res, "");
+                return;
+            }
+            String relFrom = picked.optString("path", "");
+            if (relFrom.isEmpty() || relFrom.contains("..") || relFrom.startsWith("/")) {
+                finish(res, "");
+                return;
+            }
+            File from = new File(root, relFrom);
+            if (!from.isFile()) {
+                finish(res, "");
+                return;
+            }
+            String zipName = step.optString("zip", curZip);
+            File to = new File(root, project + "/Out/" + zipName);
+
+            // 1) Pindahkan zip hasil (sama seperti projMove); unduhan zip lain dibuang
+            File dir = to.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            if (to.exists()) to.delete();
+            if (!from.renameTo(to)) {
+                java.io.FileInputStream in = new java.io.FileInputStream(from);
+                FileOutputStream os = new FileOutputStream(to);
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                } finally {
+                    in.close();
+                    os.close();
+                }
+                from.delete();
+            }
+            JSONArray dls = src.optJSONArray("downloads");
+            if (dls != null) {
+                for (int i = 0; i < dls.length(); i++) {
+                    JSONObject d = dls.optJSONObject(i);
+                    if (d == null || d == picked || !d.optBoolean("zip", false) || d.optLong("size", 0) <= 100) continue;
+                    String p = d.optString("path", "");
+                    if (p.isEmpty() || p.contains("..") || p.startsWith("/")) continue;
+                    new File(root, p).delete();
+                }
+            }
+
+            // 2) Perbarui job.json (sama seperti handleResult di relay.js untuk tahap sukses)
+            JSONObject st = steps.optJSONObject(curId);
+            if (st == null) {
+                st = new JSONObject();
+                st.put("status", "pending");
+                st.put("got", new JSONArray());
+                steps.put(curId, st);
+            }
+            st.put("ms", st.optLong("ms", 0) + lastMs);
+            st.put("status", "done");
+            st.put("doneAt", now);
+            st.put("accountId", accountId);
+            String text = RelayText.bestText(res.optString("state", ""), res.optString("text", ""), res.optString("partial", ""));
+            String note = RelayText.extractState(text);
+            if (!note.isEmpty()) st.put("note", note);
+            JSONObject sf = job.optJSONObject("stageFails");
+            if (sf == null) {
+                sf = new JSONObject();
+                job.put("stageFails", sf);
+            }
+            sf.put(curId, new JSONArray());
+            JSONObject stats = job.optJSONObject("stats");
+            if (stats == null) {
+                stats = new JSONObject();
+                job.put("stats", stats);
+            }
+            JSONObject streak = stats.optJSONObject("streak");
+            if (streak == null) {
+                streak = new JSONObject();
+                stats.put("streak", streak);
+            }
+            streak.put(accountId, streak.optInt(accountId, 0) + 1);
+            job.put("lastZipSize", to.length());
+            job.put("lastAccount", accountName);
+            job.put("uploadFails", 0);
+
+            String progress = RelayText.buildProgress(job.optString("name", project), stepRows(plan, steps));
+            JSONObject next = nextStep(plan, steps);
+            String stopWhy = "";
+            if (next == null) {
+                job.put("status", "done");
+                job.put("current", "");
+                tickDone(job, now);
+                job.put("doneNotified", true);
+            } else if (GeckoActivity.sHostVisible) {
+                stopWhy = "aplikasi dibuka";
+            } else if (!prompts.has(next.optString("id", "")) || indexOf(plan, next.optString("id", "")) < 1) {
+                stopWhy = "prompt tahap berikutnya tidak tersedia";
+            } else {
+                stopWhy = deviceWhy(to.length());
+                if (stopWhy.isEmpty()) job.put("current", next.optString("id", ""));
+            }
+            writeAtomic(jf, job.toString(1));
+            writeAtomic(new File(root, project + "/State/progress.md"), progress);
+
+            log("result", kv("tag", curId, "account", accountName, "ms", lastMs, "state", "done", "sent", true,
+                    "chars", text.length(), "dl", 1, "native", true));
+            log("zip", kv("zip", zipName, "from", picked.optString("name", ""), "size", to.length()));
+            log("step-done", kv("tag", curId, "account", accountName, "ms", st.optLong("ms", 0), "native", true));
+            try {
+                updateRegistry(res.optString("url", ""), now);
+            } catch (Throwable ignored) {
+            }
+
+            done.put(kv("tag", curId, "zip", zipName, "ms", lastMs, "at", now));
+            lastUrl = res.optString("url", "");
+            lastAt = now;
+
+            if (next == null) {
+                finished = true;
+                post("Proyek \"" + project + "\" selesai", "Semua tahap sudah dikerjakan. Zip terakhir = hasil akhir.");
+                finish(null, "");
+                return;
+            }
+            if (!stopWhy.isEmpty()) {
+                log("native-stop", kv("why", stopWhy));
+                finish(null, stopWhy);
+                return;
+            }
+            startNext(next, plan, progress);
+        }
+
+        private void startNext(JSONObject next, JSONObject plan, String progress) {
+            String nid = next.optString("id", "");
+            String nzip = next.optString("zip", "");
+            int idx = indexOf(plan, nid);
+            JSONArray ps = plan.optJSONArray("steps");
+            String prevZip = ps.optJSONObject(idx - 1).optString("zip", "");
+            String prompt = prompts.optString(nid, "").replace(PLACE, progress);
+            ArrayList<String> ups = new ArrayList<String>();
+            ups.add(project + "/Out/" + prevZip);
+            GeckoActivity.sNextUploads = ups;
+            GeckoActivity.sNextExpect = nzip;
+            GeckoActivity.sProjRoot = root;
+            curId = nid;
+            curZip = nzip;
+            collectTried = false;
+            attemptStart = System.currentTimeMillis();
+            log("pick", kv("tag", nid, "account", accountName, "skip", 0, "native", true));
+            log("send", kv("tag", nid, "account", accountName, "chars", prompt.length(), "attach", 1, "native", true));
+            GeckoActivity.runBait(ctx, accountId, url, "work", prompt, timeoutMs, new CheckCallback() {
+                @Override
+                public void done(JSObject r) {
+                    onResult(r);
+                }
+            });
+        }
+
+        // Selesai: kembalikan hasil ke JS. res == null berarti tidak ada hasil baru untuk diproses ("chain-handback").
+        private void finish(JSObject res, String why) {
+            if (closed) return;
+            closed = true;
+            JSObject out = res != null ? res : new JSObject();
+            if (res == null) out.put("state", "chain-handback");
+            if (done.length() > 0 || res == null) {
+                JSObject c = new JSObject();
+                c.put("done", done);
+                c.put("lastAt", lastAt);
+                c.put("lastMs", lastMs);
+                c.put("lastUrl", lastUrl);
+                c.put("finished", finished);
+                c.put("why", why);
+                out.put("chain", c);
+            }
+            if (!GeckoActivity.sHostVisible) {
+                // JS masih beku: lepas wake lock supaya baterai tidak terkuras, dan beri tahu pengguna
+                try {
+                    if (!BgStore.cfg(ctx).optBoolean("on", false)) ctx.stopService(new Intent(ctx, KeepAliveService.class));
+                } catch (Throwable ignored) {
+                }
+                if (!finished) notifyStop(res, why);
+            }
+            try {
+                call.resolve(out);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private void notifyStop(JSObject res, String why) {
+            String title = "Proyek \"" + project + "\" berhenti sementara";
+            String body;
+            if (!why.isEmpty()) {
+                body = why + ". Buka aplikasi untuk melanjutkan.";
+            } else if (res != null && !res.optString("error", "").isEmpty()) {
+                return;
+            } else if (res != null && "limit".equals(res.optString("state", ""))) {
+                body = "Akun " + accountName + " kena limit. Buka aplikasi untuk melanjutkan.";
+            } else {
+                body = "Tahap " + curId + " perlu dicek (" + (res == null ? "?" : res.optString("state", "?")) + "). Buka aplikasi.";
+            }
+            post(title, body);
+        }
+
+        private void post(String title, String text) {
+            try {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm == null) return;
+                final String ch = "relay_bg";
+                if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(ch, "Estafet di latar belakang", NotificationManager.IMPORTANCE_DEFAULT));
+                Intent li = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+                PendingIntent pi = null;
+                if (li != null) {
+                    int fl = Build.VERSION.SDK_INT >= 23 ? (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT) : PendingIntent.FLAG_UPDATE_CURRENT;
+                    pi = PendingIntent.getActivity(ctx, 0, li, fl);
+                }
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(ctx, ch) : new Notification.Builder(ctx);
+                b.setContentTitle(title).setContentText(text).setSmallIcon(android.R.drawable.stat_notify_sync).setAutoCancel(true);
+                if (pi != null) b.setContentIntent(pi);
+                nm.notify(9100 + (Math.abs(project.hashCode()) % 500), b.build());
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // Syarat sebelum tahap berikutnya: Wi-Fi / charger sesuai pengaturan, dan zip besar tidak diunggah lewat data seluler
+        private String deviceWhy(long prevZipSize) {
+            if (!needWifi && !needCharge && meteredMb <= 0) return "";
+            JSObject d = DeviceInfo.read(ctx);
+            if (!d.optBoolean("known", false) && !needCharge) return "";
+            boolean wifi = d.optBoolean("wifi", false);
+            boolean charging = d.optBoolean("charging", false);
+            boolean metered = d.optBoolean("metered", false);
+            if (needWifi && !wifi) return "menunggu Wi-Fi";
+            if (needCharge && !charging) return "menunggu charger";
+            if (!wifi && metered && meteredMb > 0 && prevZipSize > (long) (meteredMb * 1048576.0)) {
+                return "zip " + Math.round(prevZipSize / 1048576.0) + " MB akan diunggah lewat data seluler";
+            }
+            return "";
+        }
+
+        private void updateRegistry(String chatUrl, long now) throws Exception {
+            java.util.regex.Matcher m = CHAT_RE.matcher(chatUrl == null ? "" : chatUrl);
+            if (!m.find()) return;
+            File rf = new File(root, "_chats/registry.json");
+            JSONObject reg;
+            try {
+                reg = rf.isFile() ? new JSONObject(readText(rf)) : new JSONObject();
+            } catch (Exception e) {
+                reg = new JSONObject();
+            }
+            JSONArray list = reg.optJSONArray(accountId);
+            if (list == null) {
+                list = new JSONArray();
+                reg.put(accountId, list);
+            }
+            String u = m.group(0);
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject x = list.optJSONObject(i);
+                if (x != null && u.equals(x.optString("url", ""))) return;
+            }
+            list.put(kv("url", u, "at", now, "project", project, "fails", 0));
+            writeAtomic(rf, reg.toString());
+        }
+
+        // Tutup segmen timer seperti timerTick(job, now) di relay-core.js untuk status "done"
+        private static void tickDone(JSONObject job, long now) throws Exception {
+            JSONObject t = job.optJSONObject("timer");
+            if (t == null) {
+                t = new JSONObject();
+                job.put("timer", t);
+            }
+            String mode = t.optString("mode", "");
+            long since = t.optLong("since", 0);
+            if (!mode.isEmpty() && since > 0) {
+                long d = Math.max(0, now - since);
+                if ("work".equals(mode)) t.put("workMs", t.optLong("workMs", 0) + d);
+                else t.put("waitMs", t.optLong("waitMs", 0) + d);
+            }
+            if (t.optLong("firstAt", 0) == 0) t.put("firstAt", now);
+            t.put("mode", "");
+            t.put("since", 0);
+            t.put("lastAt", now);
+            if (t.optLong("endAt", 0) == 0) t.put("endAt", now);
+        }
+
+        private static JSONObject findStep(JSONObject plan, String id) {
+            JSONArray ps = plan.optJSONArray("steps");
+            if (ps == null) return null;
+            for (int i = 0; i < ps.length(); i++) {
+                JSONObject s = ps.optJSONObject(i);
+                if (s != null && id.equals(s.optString("id", ""))) return s;
+            }
+            return null;
+        }
+
+        private static int indexOf(JSONObject plan, String id) {
+            JSONArray ps = plan.optJSONArray("steps");
+            if (ps == null) return -1;
+            for (int i = 0; i < ps.length(); i++) {
+                JSONObject s = ps.optJSONObject(i);
+                if (s != null && id.equals(s.optString("id", ""))) return i;
+            }
+            return -1;
+        }
+
+        // Tahap pertama yang belum "done" (cermin curStep di relay.js)
+        private static JSONObject nextStep(JSONObject plan, JSONObject steps) {
+            JSONArray ps = plan.optJSONArray("steps");
+            if (ps == null) return null;
+            for (int i = 0; i < ps.length(); i++) {
+                JSONObject s = ps.optJSONObject(i);
+                if (s == null) continue;
+                JSONObject st = steps.optJSONObject(s.optString("id", ""));
+                if (st == null || !"done".equals(st.optString("status", ""))) return s;
+            }
+            return null;
+        }
+
+        private static java.util.List<String[]> stepRows(JSONObject plan, JSONObject steps) {
+            ArrayList<String[]> rows = new ArrayList<String[]>();
+            JSONArray ps = plan.optJSONArray("steps");
+            if (ps == null) return rows;
+            for (int i = 0; i < ps.length(); i++) {
+                JSONObject s = ps.optJSONObject(i);
+                if (s == null) continue;
+                String id = s.optString("id", "");
+                JSONObject st = steps.optJSONObject(id);
+                rows.add(new String[]{id, s.optString("title", ""), s.optString("zip", ""),
+                        st == null ? "" : st.optString("status", ""), st == null ? "" : st.optString("note", "")});
+            }
+            return rows;
+        }
+
+        private static JSONObject kv(Object... a) {
+            JSONObject o = new JSONObject();
+            try {
+                for (int i = 0; i + 1 < a.length; i += 2) o.put(String.valueOf(a[i]), a[i + 1]);
+            } catch (Exception ignored) {
+            }
+            return o;
+        }
+
+        // Baris log di State/log.jsonl (format sama dengan logEv di relay.js)
+        private void log(String ev, JSONObject extra) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("t", System.currentTimeMillis());
+                o.put("ev", ev);
+                if (extra != null) {
+                    java.util.Iterator<String> it = extra.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        o.put(k, extra.get(k));
+                    }
+                }
+                File lf = new File(root, project + "/State/log.jsonl");
+                File d = lf.getParentFile();
+                if (d != null && !d.exists()) d.mkdirs();
+                FileOutputStream os = new FileOutputStream(lf, true);
+                try {
+                    os.write((o.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                } finally {
+                    os.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private static String readText(File f) throws Exception {
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                return new String(bo.toByteArray(), StandardCharsets.UTF_8);
+            } finally {
+                in.close();
+            }
+        }
+
+        // Tulis ke file sementara lalu rename, supaya file lama tidak rusak kalau proses terputus
+        private static void writeAtomic(File f, String s) throws Exception {
+            File dir = f.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            File tmp = new File(f.getPath() + ".tmp");
+            FileOutputStream os = new FileOutputStream(tmp);
+            try {
+                os.write(s.getBytes(StandardCharsets.UTF_8));
+                os.flush();
+            } finally {
+                os.close();
+            }
+            if (!tmp.renameTo(f)) {
+                FileOutputStream o2 = new FileOutputStream(f);
+                try {
+                    o2.write(s.getBytes(StandardCharsets.UTF_8));
+                } finally {
+                    o2.close();
+                }
+                tmp.delete();
+            }
         }
     }
 
