@@ -55,10 +55,11 @@ assert(/lampiran\//.test(dcS1) && !/buat_docx\.py isi\.json laporan\.docx/.test(
 const d0 = RC.normDocForm({});
 assert.strictEqual(d0.refN, 10); assert.strictEqual(d0.margin, '4.4.3.3'); assert(d0.onlyAttach && d0.lb && d0.metodeOwn && !d0.metodeRef);
 const db = RC.buildDocBrief({ judul: 'Pemeriksaan Gula Darah', refN: 12, refRule: '10 tahun terakhir, 5 jurnal luar negeri', metodeOwn: false, metodeRef: true, saran: false, fIsi: 12, font: 'Arial', margin: '3,5.4.3.3', tambahan: 'Pakai bahasa baku' });
-assert(/JUDUL: Pemeriksaan Gula Darah/.test(db) && /12 buah\. Ketentuan: 10 tahun terakhir, 5 jurnal luar negeri/.test(db));
-assert(/BAB III METODE KERJA: sesuaikan dengan referensi/.test(db) && !/milikku/.test(db) && /BAB V KESIMPULAN DAN SARAN: Kesimpulan$/m.test(db));
-assert(/Jenis font: Arial/.test(db) && /kiri 3\.5, atas 4, kanan 3, bawah 3/.test(db) && /Pakai bahasa baku/.test(db) && /hanya ubah bagian yang ada pada lampiran/.test(db));
-assert(/\[judul belum diisi\]/.test(RC.buildDocBrief({})) && /Margin \(cm\): kiri 4, atas 4, kanan 3, bawah 3/.test(RC.buildDocBrief({})));
+assert(/^#brief-laporan\nv: 1\njudul: Pemeriksaan Gula Darah\nmode: lampiran/.test(db) && /^ref: 12$/m.test(db) && /^ref_aturan: 10 tahun terakhir, 5 jurnal luar negeri$/m.test(db));
+assert(/^bagian: lb,tujuan,prinsip,tinjauan,metode,pembahasan,kesimpulan,pustaka$/m.test(db) && /^metode: referensi$/m.test(db) && !/metode_teks/.test(db));
+assert(/^font: Arial$/m.test(db) && /^margin: 3\.5\/4\/3\/3$/m.test(db) && /^tambahan: Pakai bahasa baku$/m.test(db) && !/^ukuran:/m.test(db));
+const dbe = RC.buildDocBrief({});
+assert(/\[judul belum diisi\]/.test(dbe) && !/^(ref|ukuran|margin|font):/m.test(dbe) && dbe.length < 260, dbe);
 assert.deepStrictEqual(RC.parseMargin('4.4.3.3'), { kiri: 4, atas: 4, kanan: 3, bawah: 3 }); assert.strictEqual(RC.parseMargin('4.4.3'), null); assert.strictEqual(RC.parseMargin('a.b.c.d'), null);
 assert.strictEqual(RC.normDocForm({ fIsi: 'x', refN: 0 }).fIsi, 12);
 console.log('types OK');
