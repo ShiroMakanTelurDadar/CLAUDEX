@@ -161,7 +161,10 @@
     if (cur.kind === 'plan') return (await inZips(job.name, job.type)).map((f) => jp(job.name, 'In/' + f.path));
     if (cur.kind !== 'step') return [];
     if (cur.index > 0) return [jp(job.name, 'Out/' + job.plan.steps[cur.index - 1].zip)];
-    return (await inZips(job.name, job.type)).map((f) => jp(job.name, 'In/' + f.path));
+    const ups = (await inZips(job.name, job.type)).map((f) => jp(job.name, 'In/' + f.path));
+    // Doc: brief ringkas ikut dilampirkan di tahap 1 supaya skill membacanya lewat baca_brief.py (tahap berikutnya: brief.md ada di dalam zip)
+    if (job.type === 'doc' && (await fs.read(jp(job.name, 'In/brief.md')))) ups.push(jp(job.name, 'In/brief.md'));
+    return ups;
   }
   function hintFor(job) { return RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
