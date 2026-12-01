@@ -293,3 +293,12 @@ www/limitwatch/background.js      Meneruskan pesan antara halaman dan aplikasi
 - **Limit tidak terdeteksi:** buka akun di browser dan lihat kalimat persis di halaman, lalu sesuaikan pola di `content.js`. Sebagai cadangan, ubah akun ke Limit sendiri dan atur jamnya manual.
 - **Command terketik tapi tidak terkirim:** nama tombol kirim mungkin berubah. Perbarui `SEND_SEL` di `content.js`. Command juga disalin ke clipboard, jadi bisa ditempel manual.
 - **Email login tidak terisi:** isi email di panel detail akun, atau pakai alamat email sebagai nama akun.
+
+## Estafet di latar belakang (native)
+
+Saat aplikasi di belakang atau layar mati, JavaScript tampilan utama dibekukan Android, jadi hasil satu tahap baru terbaca saat layar menyala.
+Untuk itu `NativeChain` (MainActivity.java) menangani jalur lancar sendiri: zip terunduh -> simpan ke Out/ -> perbarui job.json, progress.md,
+log -> kirim tahap berikutnya dengan akun yang sama. Kalau zip belum terunduh, native mengambil ulang dari chat yang sama satu kali.
+Kejadian lain (limit, gagal, syarat Wi-Fi/charger, zip besar di data seluler, aplikasi dibuka, pecah tahap) diserahkan kembali ke JS lewat
+hasil `bait` (`res.chain`). Dimatikan lewat Pengaturan estafet ("Lanjutkan tahap di latar belakang").
+Prompt tahap berikutnya disusun JS di depan dengan placeholder `@@PROGRESS@@`; native hanya mengisi bagian progres dari hasil tahap sebelumnya.
