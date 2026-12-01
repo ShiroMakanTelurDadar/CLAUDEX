@@ -363,6 +363,7 @@
   const SHIRO_AUTO = [
     'Pekerjaan ini dijalankan otomatis oleh aplikasi dan tidak ada pengguna yang menjawab pertanyaan.',
     'Jangan mengajukan pertanyaan: ambil asumsi paling masuk akal dan tulis satu baris. Jangan menjelaskan panjang.',
+    'HEMAT TOKEN: aktifkan skill caveman (mode caveman) untuk semua teks balasan di chat: singkat, tanpa pembuka, tanpa penutup, tanpa rangkuman ulang. Aturan ini hanya untuk teks chat. Isi file, kode, naskah, narasi, dokumen, nama file, perintah, dan blok `state`/`json` tetap lengkap dan normal.',
     'ATURAN SIMPAN (wajib, limit bisa datang kapan saja): simpan checkpoint SETELAH SETIAP TAHAP selesai, bukan hanya di TITIK SIMPAN. Jangan mulai tahap berikutnya sebelum itu.',
     'Caranya: tandai tahap dengan checkpoint.py done (skill v2.4 otomatis pack; kalau tidak, jalankan checkpoint.py pack sendiri), lalu present_files untuk zip checkpoint dan LANJUT_DI_AKUN_LAIN txt. Satu tahap = satu checkpoint. Tahap yang terpotong limit boleh hilang, tahap yang sudah selesai tidak boleh.',
     'Kerjakan satu tahap kecil per giliran dan jangan menggabung beberapa tahap dalam satu langkah panjang.',
@@ -494,6 +495,7 @@
   const TYPED_AUTO = [
     'Pekerjaan ini dijalankan otomatis oleh aplikasi dan tidak ada pengguna yang menjawab pertanyaan.',
     'Jangan mengajukan pertanyaan: ambil asumsi paling masuk akal, tulis satu baris, lalu lanjut. Jangan menjelaskan panjang.',
+    'HEMAT TOKEN: aktifkan skill caveman (mode caveman) untuk semua teks balasan di chat: singkat, tanpa pembuka, tanpa penutup, tanpa rangkuman ulang. Aturan ini hanya untuk teks chat. Isi file, kode, naskah, narasi, dokumen, nama file, perintah, dan blok `state`/`json` tetap lengkap dan normal.',
   ].join('\n');
 
   const SHIRO_RULES = [
@@ -507,6 +509,7 @@
   const DOC_RULES = [
     'ATURAN JENIS DOC (laporan akademik):',
     '- Semua pekerjaan memakai skill laporan-akademik (cari foldernya: `ls -d /mnt/skills/*/laporan-akademik`). Baca SKILL.md-nya dulu, lalu references/ yang relevan (struktur.md, referensi-apa.md, pola-praktikum.md).',
+    '- Brief berbentuk `kunci: nilai`. `bagian:` memakai kode lb (latar belakang), tujuan, prinsip, tinjauan, metode (BAB III), pembahasan, kesimpulan, saran, pustaka. Yang tidak tertulis memakai default skill: ref 10, ukuran 16/14/14/12, margin 4/4/3/3 (kiri/atas/kanan/bawah, cm), font Times New Roman.',
     '- Hasil akhir laporan = file .docx. Bagian, jumlah dan ketentuan referensi, ukuran font, jenis font, dan margin mengikuti PILIHAN TEMPLATE di brief persis. Pilihan pengguna mengalahkan default skill.',
     '- REFERENSI: hanya yang benar-benar dilihat di chat ini (hasil pencarian web atau lampiran). DILARANG menulis penulis, judul, tahun, DOI, atau URL dari ingatan. Kurang dari jumlah diminta: sebutkan jumlah sebenarnya, jangan dikarang.',
     '- Sitasi APA 7 di akhir paragraf. Pembahasan, tujuan, hasil, kesimpulan, dan saran tanpa sitasi. Daftar pustaka selalu menyesuaikan referensi yang disitasi.',
@@ -526,7 +529,7 @@
       '- Tahap pertama membuka ruang kerja (build_project.py init) dan menyimpan brief + asumsi di plan/brief.md. Tahap terakhir mencakup cek, aset, dan zip.',
       '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ] : [
-      `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), tulis format.json dan kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
+      `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), jalankan baca_brief.py (menulis format.json otomatis) dan tulis kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
       '- Bila brief meminta "hanya ubah bagian yang ada pada lampiran": rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
       '- Tiap tahap kecil: satu chat pendek. Pencarian referensi yang panjang boleh dibagi dua tahap.',
       '- Tahap terakhir menghasilkan laporan.docx dan memeriksanya. Jangan merencanakan nama zip, aplikasi yang menentukan.',
@@ -577,7 +580,10 @@
     }
     return [
       'ATURAN TAHAP (wajib, jenis Doc):',
-      '- Ruang kerja: /home/claude/laporan. File kerja: isi.json (isi laporan, bentuk assets/contoh-isi.json), format.json (dari pilihan font dan margin di brief), referensi.md (referensi terverifikasi: penulis, tahun, judul, sumber, URL atau DOI), catatan.md.',
+      '- Ruang kerja: /home/claude/laporan. File kerja: isi.json (isi laporan, bentuk assets/contoh-isi.json), brief.md dan format.json (dibuat otomatis oleh baca_brief.py), referensi.md (referensi terverifikasi: penulis, tahun, judul, sumber, URL atau DOI), catatan.md.',
+      prevZip
+        ? '- Ketentuan laporan: jalankan `python3 <skill>/scripts/baca_brief.py /home/claude/laporan/brief.md --out /home/claude/laporan` dan ikuti keluarannya (brief di atas hanya ringkasan; kalau brief.md tidak ada di zip, pakai brief di atas).'
+        : '- Ketentuan laporan: `brief.md` terlampir. Jalankan `python3 <skill>/scripts/baca_brief.py <jalur brief.md terlampir> --out /home/claude/laporan` dan ikuti keluarannya. Skrip menyalin brief.md dan menulis format.json ke ruang kerja supaya ikut zip. Kalau brief.md tidak terlampir, pakai brief di atas dan tulis format.json sendiri.',
       prevZip
         ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ, jangan menulis ulang dari nol.`
         : '- Ini tahap pertama: mulai dari kosong. Lampiran dari pemilik proyek (docx, pdf, gambar, zip) dibaca sesuai Langkah 2 skill, lalu disalin ke /home/claude/laporan/lampiran/ supaya ikut zip tahap berikutnya.',
@@ -650,41 +656,31 @@
     if (m.length !== 4 || m.some((x) => !isFinite(x) || x < 0 || x > 10)) return null;
     return { kiri: m[0], atas: m[1], kanan: m[2], bawah: m[3] };
   }
+  // Brief ringkas "kunci: nilai" yang dibaca skill laporan-akademik lewat scripts/baca_brief.py (default di skill: ref 10, ukuran 16/14/14/12, margin 4/4/3/3, font Times New Roman).
+  // Hanya field yang berbeda dari default ditulis. Teks setelah baris kosong = catatan bebas pemilik proyek.
+  const flat = (t) => String(t || '').trim().replace(/\s*\n\s*/g, ' ; ');
   function buildDocBrief(form) {
     const f = normDocForm(form);
-    const L = [];
-    L.push('JENIS PROYEK: Doc (laporan akademik, skill laporan-akademik)');
-    L.push(`JUDUL: ${f.judul.trim() || '[judul belum diisi]'}`);
-    L.push(`REFERENSI: ${f.refN} buah.${f.refRule.trim() ? ' Ketentuan: ' + f.refRule.trim() + '.' : ' Ketentuan lain: default skill (10 tahun terakhir).'}`);
-    L.push(f.onlyAttach
-      ? 'MODE: hanya ubah bagian yang ada pada lampiran. Bagian yang tidak ada di lampiran jangan ditambah. Edit file lampiran di formatnya sendiri (python-docx), bagian lain tidak disentuh. Bila tidak ada lampiran, buat laporan baru sesuai bagian yang dicentang di bawah.'
-      : 'MODE: buat laporan baru utuh sesuai bagian yang dicentang di bawah. Lampiran (bila ada) dipakai sebagai bahan, template, atau data.');
-    L.push('');
-    L.push('BAGIAN YANG DIKERJAKAN (hanya yang dicentang; yang tidak disebut jangan ditulis):');
-    L.push(`- Sampul / identitas (Nama/NIM/Kelas/Kelompok): ${f.identitasOn ? (f.identitas.trim() ? f.identitas.trim() : 'dibuat, isi dengan [Nama] [NIM] [Kelas] [Kelompok]') : 'tidak dibuat'}`);
-    const bab = [];
-    const add = (on, t) => { if (on) bab.push(t); };
-    const b1 = []; if (f.lb) b1.push('Latar belakang'); if (f.tujuan) b1.push('Tujuan'); if (f.prinsip) b1.push('Prinsip');
-    if (b1.length) bab.push('BAB I PENDAHULUAN: ' + b1.join(', '));
-    add(f.tinjauan, 'BAB II TINJAUAN PUSTAKA: Tinjauan pustaka');
-    const b3 = [];
-    if (f.metodeRef) b3.push('sesuaikan dengan referensi (susun dari metode di sumber yang disitasi)');
-    if (f.metodeOwn) b3.push('milikku' + (f.metodeText.trim() ? ' (metode dari pengguna, pakai isinya apa adanya, hanya dirapikan): ' + f.metodeText.trim() : ' (tanpa isi: tulis [Isi metode kerja])'));
-    if (b3.length) bab.push('BAB III METODE KERJA: ' + b3.join('; '));
-    add(f.pembahasan, 'BAB IV HASIL DAN PEMBAHASAN: Pembahasan (hasil dari data lampiran/brief berupa angka atau kondisi sampel; gambar dan keterangan gambar ditambahkan pengguna manual)');
-    const b5 = []; if (f.kesimpulan) b5.push('Kesimpulan'); if (f.saran) b5.push('Saran');
-    if (b5.length) bab.push('BAB V KESIMPULAN DAN SARAN: ' + b5.join(', '));
-    add(f.pustaka, 'DAFTAR PUSTAKA: selalu menyesuaikan dengan referensi yang disitasi');
-    for (const x of bab) L.push('- ' + x);
-    if (!bab.length) L.push('- (tidak ada bagian dicentang)');
-    L.push('Nomor BAB mengikuti urutan di atas kecuali lampiran punya susunan lain.');
-    L.push('');
-    L.push('FORMAT:');
-    L.push(`- Ukuran font: judul dan blok institusi dan tahun ${f.fSampul}; identitas ${f.fIdent}; BAB ${f.fBab}; sub-BAB dan isi ${f.fIsi}.`);
-    L.push(`- Jenis font: ${f.font.trim() || 'default skill (Times New Roman)'}.`);
+    const D = DOC_FORM_DEFAULT;
+    const L = ['#brief-laporan', 'v: 1', `judul: ${flat(f.judul) || '[judul belum diisi]'}`];
+    if (!f.onlyAttach) L.push('mode: baru'); else L.push('mode: lampiran');
+    if (f.refN !== D.refN) L.push(`ref: ${f.refN}`);
+    if (f.refRule.trim()) L.push(`ref_aturan: ${flat(f.refRule)}`);
+    L.push(`sampul: ${f.identitasOn ? 'ya' : 'tidak'}`);
+    if (f.identitasOn && f.identitas.trim()) L.push(`identitas: ${flat(f.identitas)}`);
+    const bagian = [];
+    for (const [on, k] of [[f.lb, 'lb'], [f.tujuan, 'tujuan'], [f.prinsip, 'prinsip'], [f.tinjauan, 'tinjauan'], [f.metodeRef || f.metodeOwn, 'metode'], [f.pembahasan, 'pembahasan'], [f.kesimpulan, 'kesimpulan'], [f.saran, 'saran'], [f.pustaka, 'pustaka']]) if (on) bagian.push(k);
+    L.push(`bagian: ${bagian.join(',') || '-'}`);
+    if (f.metodeRef) L.push('metode: referensi');
+    if (f.metodeOwn && f.metodeText.trim()) L.push(`metode_teks: ${flat(f.metodeText)}`);
+    const uk = [f.fSampul, f.fIdent, f.fBab, f.fIsi];
+    if (uk.join('/') !== [D.fSampul, D.fIdent, D.fBab, D.fIsi].join('/')) L.push(`ukuran: ${uk.join('/')}`);
+    if (f.font.trim()) L.push(`font: ${flat(f.font)}`);
     const m = parseMargin(f.margin);
-    L.push(m ? `- Margin (cm): kiri ${m.kiri}, atas ${m.atas}, kanan ${m.kanan}, bawah ${m.bawah}.` : `- Margin: ${f.margin.trim() || 'default skill'} (urutan kiri.atas.kanan.bawah, cm).`);
-    if (f.tambahan.trim()) { L.push(''); L.push('TAMBAHAN DARI PEMILIK PROYEK:'); L.push(f.tambahan.trim()); }
+    const mg = m ? [m.kiri, m.atas, m.kanan, m.bawah].join('/') : '';
+    if (mg && mg !== '4/4/3/3') L.push(`margin: ${mg}`);
+    else if (!m && f.margin.trim()) L.push(`margin: ${flat(f.margin)}`);
+    if (f.tambahan.trim()) L.push(`tambahan: ${flat(f.tambahan)}`);
     return L.join('\n');
   }
 
