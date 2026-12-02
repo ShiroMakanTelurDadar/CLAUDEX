@@ -815,7 +815,7 @@
   // Selector dibuat longgar (teks tombol), dan kalau gagal, daftar tombol yang terlihat ikut dilaporkan supaya mudah disesuaikan.
   const SKILL_ERR_RE = /already exists|sudah ada|duplicate|invalid|not a valid|failed to|couldn.t|could not|too large|terlalu besar|something went wrong|gagal|unsupported|not allowed|upgrade/i;
   const SKILL_OK_RE = /uploaded|added|installed|created|berhasil|ditambahkan|terpasang/i;
-  async function installSkill(help) {
+  async function installSkill0(help, update) {
     const name = String(help.expect || 'shirovideo').toLowerCase();
     const force = help.baitCmd === 'force';
     const pageText = () => ((document.body && document.body.innerText) || '').toLowerCase();
@@ -834,7 +834,7 @@
     // dan nama file yang dipilih ikut tampil di halaman (jangan dianggap tanda sukses).
     const isUploadPath = () => /\/plugins\/new\/upload/i.test(location.pathname);
     const onUploadPage = isUploadPath();
-    const already = onUploadPage ? false : hasName();
+    const already = update || onUploadPage ? false : hasName();   // update: versi lama baru saja dihapus, anggap belum ada
     if (already && !force) return { outcome: 'skill-has', text: 'sudah terpasang' };
 
     const files = await readUploadFiles(help.uploads || []);
@@ -947,6 +947,93 @@
     if (errTxt) return { outcome: 'fail', text: 'why:skill-error ' + errTxt, cards: diag() };
     return { outcome: 'fail', text: 'why:skill-timeout ' + where() + ` dropped=${dropped ? 1 : 0} input=${input ? 1 : 0} diterima=${fileShown() ? 1 : 0} klik=${clicked}`, cards: diag() };
   }
+
+  // ---------- Update skill: hapus versi lama dulu ----------
+  // Dibuka di claude.ai/plugins (daftar). Cari baris skill (judul persis sama dengan nama skill), ketuk titik tiga di baris itu, pilih Delete,
+  // setujui dialog konfirmasi, tunggu barisnya hilang. Hanya baris dengan judul persis sama yang dihapus, maksimal 3 kali (kalau ada kembar).
+  // Kalau baris tidak ada, tidak ada yang dihapus dan pemasangan lanjut (skill belum pernah terpasang di akun itu).
+  const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  async function deleteOldSkill(help) {
+    const want = normName(help.expect || 'shirovideo');
+    const lbl = (b) => ((b.getAttribute('aria-label') || '') + ' ' + txt(b)).trim();
+    const clickables = () => [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].filter(vis);
+    const ownText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    const titles = () => [...document.querySelectorAll('a, h1, h2, h3, h4, h5, p, span, div')]
+      .filter((e) => vis(e) && !e.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') && normName(ownText(e)) === want);
+    const pageLen = () => ((document.body && document.body.innerText) || '').length;
+    const errNow = () => { const al = [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' '); return SKILL_ERR_RE.test(al) ? al.slice(0, 160) : ''; };
+    const MORE_RE = /more|option|menu|action|opsi|lainnya|^[.…⋯·\s]+$/i;
+    const diag = () => 'tombol: ' + clickables().map(lbl).filter(Boolean).slice(0, 25).map((x) => x.slice(0, 28)).join(' | ');
+
+    phase('skill:hapus');
+    await waitFor(() => pageLen() > 300 || isLoggedOut(), 60000, 400);
+    if (isLoggedOut()) return { stop: { outcome: 'loggedout', text: '' } };
+    if (isChallenge()) return { stop: { outcome: 'fail', text: 'why:challenge ' + where() } };
+    await sleep(3000);   // daftar plugin dimuat belakangan
+    if (!titles().length) {   // daftar awal hanya memuat sebagian: buka "Show all", lalu tab Skills
+      const sa = clickables().find((x) => /^(show all|lihat semua)\b/i.test(lbl(x)));
+      if (sa) { try { sa.click(); } catch (_) {} await sleep(2500); }
+      if (!titles().length) {
+        const tab = clickables().find((x) => /^skills?$/i.test(lbl(x)));
+        if (tab) { try { tab.click(); } catch (_) {} await sleep(2000); }
+      }
+    }
+    let removed = 0;
+    for (let k = 0; k < 3; k++) {
+      const ts = titles();
+      if (!ts.length) break;
+      const t = ts[0];
+      // tombol titik tiga milik baris ini: naik dari judul sampai ketemu induk yang punya tepat satu kandidat
+      let mb = null;
+      for (let n = t.parentElement, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
+        const bs = [...n.querySelectorAll('button, [role="button"]')].filter((b) => vis(b) && !b.contains(t) && !t.contains(b));
+        let c = bs.filter((b) => { const l = lbl(b); return !l || MORE_RE.test(l) || (b.querySelector('svg') && l.length < 3); });
+        if (c.length > 1) c = c.filter((b) => MORE_RE.test(lbl(b)) && lbl(b));
+        if (c.length === 1) { mb = c[0]; break; }
+        if (bs.length > 1 && !c.length) break;
+      }
+      if (!mb) return { stop: { outcome: 'fail', text: 'why:skill-delete-menu ' + where(), cards: diag() } };
+      try { mb.click(); } catch (_) {}
+      await sleep(900);
+      const delItem = () => [...document.querySelectorAll('[role="menuitem"], [role="option"], button, a, li, div, span')]
+        .filter((e) => vis(e) && /^(delete|hapus|remove)$/i.test(txt(e)) && ![...e.children].some((c) => /^(delete|hapus|remove)$/i.test(txt(c))))[0];
+      if (!(await waitFor(delItem, 4000, 250))) return { stop: { outcome: 'fail', text: 'why:skill-delete-item ' + where(), cards: diag() } };
+      const di = delItem();
+      try { (di.closest('[role="menuitem"], [role="option"], button, a, li') || di).click(); } catch (_) {}
+      const before = titles().length;
+      // dialog konfirmasi (kalau ada): tombol Delete di dalamnya
+      let confirmed = false;
+      const end = Date.now() + 25000;
+      while (Date.now() < end) {
+        await sleep(800);
+        const bad = errNow();
+        if (bad) return { stop: { outcome: 'fail', text: 'why:skill-delete-error ' + bad, cards: diag() } };
+        const dlg = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis);
+        if (dlg.length && !confirmed) {
+          const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => !x.disabled && x.getAttribute('aria-disabled') !== 'true' && /^(delete|hapus|remove|confirm|yes|ya)\b/i.test(lbl(x)));
+          if (b) { try { b.click(); confirmed = true; } catch (_) {} await sleep(1200); continue; }
+        }
+        if (!dlg.length && titles().length < before) { removed++; break; }
+      }
+      if (titles().length >= before) return { stop: { outcome: 'fail', text: 'why:skill-delete-timeout ' + where() + ` konfirmasi=${confirmed ? 1 : 0}`, cards: diag() } };
+      await sleep(1200);
+    }
+    return { note: removed ? `versi lama dihapus (${removed})` : 'versi lama tidak ditemukan' };
+  }
+
+  async function installSkill(help) {
+    const update = help.baitCmd === 'update';
+    let note = '';
+    if (update) {
+      const d = await deleteOldSkill(help);
+      if (d.stop) return d.stop;
+      note = d.note;
+    }
+    const r = await installSkill0(help, update);
+    if (note && r.outcome === 'skill-ok') r.text = (note + '; ' + (r.text || '')).slice(0, 140);
+    return r;
+  }
+
 
   async function runBait(help) {
     const mode = help.bait;
