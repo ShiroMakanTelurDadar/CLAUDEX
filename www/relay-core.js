@@ -480,7 +480,7 @@
       about: [
         'Isi template (judul, referensi, bagian, font, margin). Hasil: zip berisi laporan.docx.',
         'FUNGSI',
-        'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka.',
+        'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka. Pilih satu: parafrase/ubah judul lampiran, laporan baru, atau makalah baru.',
       ].join('\n'),
       hint: 'Isi template di bawah, lampirkan file pendukung lewat Input file, lalu ketuk ▶.',
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|png|jpe?g|webp)$/i, attachMax: 6,
@@ -510,6 +510,7 @@
     'ATURAN JENIS DOC (laporan akademik):',
     '- Semua pekerjaan memakai skill laporan-akademik (cari foldernya: `ls -d /mnt/skills/*/laporan-akademik`). Baca SKILL.md-nya dulu, lalu references/ yang relevan (struktur.md, referensi-apa.md, pola-praktikum.md).',
     '- Brief berbentuk `kunci: nilai`. `bagian:` memakai kode lb (latar belakang), tujuan, prinsip, tinjauan, metode (BAB III), pembahasan, kesimpulan, saran, pustaka. Yang tidak tertulis memakai default skill: ref 10, ukuran 16/14/14/12, margin 4/4/3/3 (kiri/atas/kanan/bawah, cm), font Times New Roman.',
+    '- Brief `mode:` ada tiga dan hanya satu yang berlaku: `lampiran` (parafrase / ubah judul lampiran, bagian lain tidak disentuh), `baru` (laporan baru dari nol, lampiran = template atau contoh), `makalah` (makalah baru: ikuti langkah Makalah di SKILL.md, references/makalah.md, assets/contoh-makalah.json; kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka; `subbab:` = rincian sub-BAB pembahasan dipisah " ; ", awalan "-" = sub-sub-BAB).',
     '- Hasil akhir laporan = file .docx. Bagian, jumlah dan ketentuan referensi, ukuran font, jenis font, dan margin mengikuti PILIHAN TEMPLATE di brief persis. Pilihan pengguna mengalahkan default skill.',
     '- REFERENSI: hanya yang benar-benar dilihat di chat ini (hasil pencarian web atau lampiran). DILARANG menulis penulis, judul, tahun, DOI, atau URL dari ingatan. Kurang dari jumlah diminta: sebutkan jumlah sebenarnya, jangan dikarang.',
     '- Sitasi APA 7 di akhir paragraf. Pembahasan, tujuan, hasil, kesimpulan, dan saran tanpa sitasi. Daftar pustaka selalu menyesuaikan referensi yang disitasi.',
@@ -530,7 +531,8 @@
       '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ] : [
       `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), jalankan baca_brief.py (menulis format.json otomatis) dan tulis kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
-      '- Bila brief meminta "hanya ubah bagian yang ada pada lampiran": rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
+      '- Bila brief `mode: lampiran` (parafrase / ubah judul lampiran): rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
+      '- Bila brief `mode: makalah`: susunan = sampul, kata pengantar, daftar isi, BAB I (1.1 latar belakang, 1.2 rumusan masalah, 1.3 tujuan), BAB II pembahasan (sub-BAB dari `subbab:`), BAB III penutup (3.1 rekomendasi, 3.2 kesimpulan), daftar pustaka; penomoran angka (1.1, 2.1.1). Tahap disesuaikan: (1) referensi + kerangka; (2) BAB I; (3) BAB II (boleh dibagi per sub-BAB); (4) BAB III + bagian awal; (5) bangun dan periksa.',
       '- Tiap tahap kecil: satu chat pendek. Pencarian referensi yang panjang boleh dibagi dua tahap.',
       '- Tahap terakhir menghasilkan laporan.docx dan memeriksanya. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ];
@@ -588,7 +590,7 @@
         ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ, jangan menulis ulang dari nol.`
         : '- Ini tahap pertama: mulai dari kosong. Lampiran dari pemilik proyek (docx, pdf, gambar, zip) dibaca sesuai Langkah 2 skill, lalu disalin ke /home/claude/laporan/lampiran/ supaya ikut zip tahap berikutnya.',
       last
-        ? '- Tahap terakhir: bangun laporan.docx (`python3 <skill>/scripts/buat_docx.py isi.json laporan.docx`; atau edit file lampiran dengan python-docx / rapikan_docx.py bila mode "hanya ubah bagian lampiran"), periksa sesuai Langkah 6 skill, perbaiki semua `GAGAL`. laporan.docx ikut di dalam zip.'
+        ? '- Tahap terakhir: bangun laporan.docx (`python3 <skill>/scripts/buat_docx.py isi.json laporan.docx`; atau edit file lampiran dengan python-docx / rapikan_docx.py bila `mode: lampiran`; makalah: isi.json berpenomoran angka sesuai assets/contoh-makalah.json), periksa sesuai Langkah 6 skill, perbaiki semua `GAGAL`. laporan.docx ikut di dalam zip.'
         : '- Tahap ini hanya menulis bagian yang diminta di TUGAS. Jangan membangun .docx kecuali tugas menyebutnya.',
       `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
       '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
@@ -633,21 +635,32 @@
 
   // ---------- Template Doc: pilihan pengguna -> brief ----------
   const DOC_FORM_DEFAULT = {
-    judul: '', refN: 10, refRule: '', onlyAttach: true,
+    judul: '', refN: 10, refRule: '',
+    mode: 'lampiran',   // lampiran = parafrase/ubah judul lampiran | laporan = laporan baru | makalah = makalah baru (pilih salah satu)
+    onlyAttach: true,   // turunan dari mode (dipertahankan untuk proyek lama)
     identitasOn: true, identitas: '',
     lb: true, tujuan: true, prinsip: true, tinjauan: true,
     metodeRef: false, metodeOwn: true, metodeText: '',
     pembahasan: true, kesimpulan: true, saran: true, pustaka: true,
+    // Makalah (susunan mengikuti contoh Makalah TSIL): sampul, kata pengantar, daftar isi, BAB I-III, daftar pustaka
+    mkSampul: true, mkIdentitas: '', mkKp: true, mkDi: true,
+    mkLb: true, mkRumusan: true, mkTujuan: true,
+    mkPembahasan: true, mkSub: '',
+    mkRekom: true, mkKesimpulan: true, mkPustaka: true,
     fSampul: 16, fIdent: 14, fBab: 14, fIsi: 12, font: '', margin: '4.4.3.3', tambahan: '',
   };
+  const DOC_MODES = ['lampiran', 'laporan', 'makalah'];
   const DOC_NUM = ['refN', 'fSampul', 'fIdent', 'fBab', 'fIsi'];
-  const DOC_BOOL = ['onlyAttach', 'identitasOn', 'lb', 'tujuan', 'prinsip', 'tinjauan', 'metodeRef', 'metodeOwn', 'pembahasan', 'kesimpulan', 'saran', 'pustaka'];
+  const DOC_BOOL = ['mkSampul', 'mkKp', 'mkDi', 'mkLb', 'mkRumusan', 'mkTujuan', 'mkPembahasan', 'mkRekom', 'mkKesimpulan', 'mkPustaka', 'identitasOn', 'lb', 'tujuan', 'prinsip', 'tinjauan', 'metodeRef', 'metodeOwn', 'pembahasan', 'kesimpulan', 'saran', 'pustaka'];
   function normDocForm(f) {
     const o = Object.assign({}, DOC_FORM_DEFAULT, f || {});
+    // Proyek lama hanya punya onlyAttach (true = lampiran, false = laporan baru). Mode lain selalu salah satu dari tiga.
+    if (!(f && DOC_MODES.includes(f.mode))) o.mode = (f && f.onlyAttach === false) ? 'laporan' : 'lampiran';
+    o.onlyAttach = o.mode === 'lampiran';
     for (const k of DOC_NUM) o[k] = Math.max(1, Math.min(200, Math.floor(Number(o[k])) || DOC_FORM_DEFAULT[k]));
     for (const k of DOC_BOOL) o[k] = !!o[k];
     if (o.metodeRef && o.metodeOwn) o.metodeRef = false;   // BAB III: hanya satu (sesuaikan dengan referensi ATAU milikku)
-    for (const k of ['judul', 'refRule', 'identitas', 'metodeText', 'font', 'margin', 'tambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
+    for (const k of ['judul', 'refRule', 'identitas', 'mkIdentitas', 'mkSub', 'metodeText', 'font', 'margin', 'tambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
     return o;
   }
   // "4.4.3.3" = kiri.atas.kanan.bawah dalam cm (urutan sama dengan margin_cm di format-default.json skill). Desimal pakai koma: "3,5.4.3.3".
@@ -663,16 +676,25 @@
     const f = normDocForm(form);
     const D = DOC_FORM_DEFAULT;
     const L = ['#brief-laporan', 'v: 1', `judul: ${flat(f.judul) || '[judul belum diisi]'}`];
-    if (!f.onlyAttach) L.push('mode: baru'); else L.push('mode: lampiran');
+    L.push(`mode: ${f.mode === 'makalah' ? 'makalah' : f.mode === 'laporan' ? 'baru' : 'lampiran'}`);
     if (f.refN !== D.refN) L.push(`ref: ${f.refN}`);
     if (f.refRule.trim()) L.push(`ref_aturan: ${flat(f.refRule)}`);
-    L.push(`sampul: ${f.identitasOn ? 'ya' : 'tidak'}`);
-    if (f.identitasOn && f.identitas.trim()) L.push(`identitas: ${flat(f.identitas)}`);
     const bagian = [];
-    for (const [on, k] of [[f.lb, 'lb'], [f.tujuan, 'tujuan'], [f.prinsip, 'prinsip'], [f.tinjauan, 'tinjauan'], [f.metodeRef || f.metodeOwn, 'metode'], [f.pembahasan, 'pembahasan'], [f.kesimpulan, 'kesimpulan'], [f.saran, 'saran'], [f.pustaka, 'pustaka']]) if (on) bagian.push(k);
-    L.push(`bagian: ${bagian.join(',') || '-'}`);
-    if (f.metodeRef) L.push('metode: referensi');
-    if (f.metodeOwn && f.metodeText.trim()) L.push(`metode_teks: ${flat(f.metodeText)}`);
+    if (f.mode === 'makalah') {
+      // Kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka (urutan = urutan contoh makalah)
+      L.push(`sampul: ${f.mkSampul ? 'ya' : 'tidak'}`);
+      if (f.mkSampul && f.mkIdentitas.trim()) L.push(`identitas: ${flat(f.mkIdentitas)}`);
+      for (const [on, k] of [[f.mkKp, 'kp'], [f.mkDi, 'di'], [f.mkLb, 'lb'], [f.mkRumusan, 'rumusan'], [f.mkTujuan, 'tujuan'], [f.mkPembahasan, 'pembahasan'], [f.mkRekom, 'rekomendasi'], [f.mkKesimpulan, 'kesimpulan'], [f.mkPustaka, 'pustaka']]) if (on) bagian.push(k);
+      L.push(`bagian: ${bagian.join(',') || '-'}`);
+      if (f.mkPembahasan && f.mkSub.trim()) L.push(`subbab: ${flat(f.mkSub)}`);
+    } else {
+      L.push(`sampul: ${f.identitasOn ? 'ya' : 'tidak'}`);
+      if (f.identitasOn && f.identitas.trim()) L.push(`identitas: ${flat(f.identitas)}`);
+      for (const [on, k] of [[f.lb, 'lb'], [f.tujuan, 'tujuan'], [f.prinsip, 'prinsip'], [f.tinjauan, 'tinjauan'], [f.metodeRef || f.metodeOwn, 'metode'], [f.pembahasan, 'pembahasan'], [f.kesimpulan, 'kesimpulan'], [f.saran, 'saran'], [f.pustaka, 'pustaka']]) if (on) bagian.push(k);
+      L.push(`bagian: ${bagian.join(',') || '-'}`);
+      if (f.metodeRef) L.push('metode: referensi');
+      if (f.metodeOwn && f.metodeText.trim()) L.push(`metode_teks: ${flat(f.metodeText)}`);
+    }
     const uk = [f.fSampul, f.fIdent, f.fBab, f.fIsi];
     if (uk.join('/') !== [D.fSampul, D.fIdent, D.fBab, D.fIsi].join('/')) L.push(`ukuran: ${uk.join('/')}`);
     if (f.font.trim()) L.push(`font: ${flat(f.font)}`);
