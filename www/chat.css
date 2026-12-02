@@ -174,3 +174,12 @@ body:has(#modal, #auth, .rmodal, .rdrawer.open, .hdrawer.open, .rbackdrop.show, 
 .dtrow .dti:not(.dts) { width: 52%; flex: none; }
 .dtrl { font-weight: 700; flex: 1; min-width: 0; }
 .dtchk span { min-width: 0; overflow-wrap: anywhere; }
+/* Pilihan mode Doc: tiga tombol, hanya satu aktif */
+.dtmodes { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 2px; }
+.dtmode {
+  width: 100%; text-align: left; padding: 10px 12px; border-radius: 4px; font-size: 13px; font-weight: 800; letter-spacing: .04em; color: inherit;
+  border: 2px solid rgba(var(--sky-rgb), .8); background: rgba(var(--ink-rgb), .55);
+}
+.dtmode.on { background: var(--grad); color: var(--on-grad); border-color: transparent; }
+.dtmode.on::before { content: "✓ "; }
+.dtbox[hidden] { display: none; }
