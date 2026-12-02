@@ -1,6 +1,7 @@
 // Template brief untuk proyek jenis "Doc" (skill laporan-akademik). Hanya tampilan: pilihan pengguna disimpan oleh chat.js
 // (job.form di job.json, dan In/brief.md disusun ulang oleh RelayCore.buildDocBrief). Tampil di kolom chat selama rencana belum dibuat.
-//   Judul, jumlah + ketentuan referensi, mode "hanya ubah bagian lampiran", daftar bagian (centang), ukuran font, font, margin, tambahan.
+//   Judul, jumlah + ketentuan referensi, tiga mode (pilih salah satu: parafrase/ubah judul lampiran, laporan baru, makalah baru),
+//   daftar bagian (centang; makalah memakai daftar BAB sendiri sesuai contoh makalah), ukuran font, font, margin, tambahan.
 (function () {
   'use strict';
   const RC = window.RelayCore;
@@ -52,17 +53,23 @@
       sync.push(() => { c.checked = !!f[key]; });
       return el('label', { class: 'dtchk ' + (cls || '') }, c, el('span', { text: t }));
     };
+    // Tiga pilihan mode: hanya satu aktif. Memilih mode menukar kotak daftar bagian (laporan/lampiran vs makalah).
+    const MODES = [['lampiran', 'Parafrase/ubah judul lampiran'], ['laporan', 'Buat Laporan baru'], ['makalah', 'Buat makalah baru']];
+    const modeBtns = MODES.map(([key, t]) => {
+      const b = el('button', { type: 'button', class: 'dtmode', text: t });
+      b.addEventListener('click', () => {
+        if (dis() || f.mode === key) return;
+        f.mode = key; f.onlyAttach = key === 'lampiran';
+        sync.forEach((fn) => fn());
+        changed();
+      });
+      sync.push(() => { const on = f.mode === key; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      return b;
+    });
     const bab = (t) => el('div', { class: 'dtbab', text: '• ' + t });
     const row = (t, sel) => el('div', { class: 'dtrow' }, el('span', { class: 'dtrl', text: t }), sel);
 
-    const root = el('div', { class: 'dtpl' },
-      label('Judul laporan/makalah/referat'),
-      text('judul', 'Pemeriksaan / pengamatan...', { maxlength: '300' }),
-      label('Jumlah dan ketentuan referensi'),
-      el('div', { class: 'dtrefs' }, select('refN', REFS), text('refRule', 'Batas tahun, luar/dalam negeri...')),
-      label('Bagian yang ingin diubah'),
-      check('onlyAttach', 'Hanya ubah bagian yang ada pada lampiran'),
-      el('div', { class: 'dtbox' },
+    const boxLaporan = el('div', { class: 'dtbox' },
         check('identitasOn', 'Nama/NIM/Kelas/Kelompok'),
         area('identitas', 'Isi identitas (kosong = [Nama] [NIM])', 2),
         bab('BAB I PENDAHULUAN'),
@@ -80,7 +87,36 @@
         check('kesimpulan', 'Kesimpulan'), check('saran', 'Saran'),
         check('pustaka', 'DAFTAR PUSTAKA', 'dtpus'),
         note('Daftar pustaka akan selalu menyesuaikan dengan refrensi'),
-      ),
+      
+    );
+    const boxMakalah = el('div', { class: 'dtbox' },
+      check('mkSampul', 'Sampul (mata kuliah, dosen, kelompok, nama/NIM)'),
+      area('mkIdentitas', 'Isi sampul: mata kuliah, dosen pengampu, kelompok, daftar nama + NIM (kosong = [Nama] [NIM])', 4),
+      bab('BAGIAN AWAL'),
+      check('mkKp', 'Kata pengantar'), check('mkDi', 'Daftar isi'),
+      bab('BAB I PENDAHULUAN'),
+      check('mkLb', '1.1 Latar belakang'), check('mkRumusan', '1.2 Rumusan masalah'), check('mkTujuan', '1.3 Tujuan'),
+      bab('BAB II PEMBAHASAN'),
+      check('mkPembahasan', 'Pembahasan'),
+      area('mkSub', 'Sub-BAB pembahasan, satu per baris (kosong = disusun dari judul). Awali "-" untuk sub-sub-BAB.', 5),
+      note('Contoh: Konsep dasar ... / - Definisi ... / - Fungsi utama ... / Karakteristik ... / Studi kasus ...  (jadi 2.1, 2.1.1, 2.1.2, 2.2, 2.3)'),
+      bab('BAB III PENUTUP'),
+      check('mkRekom', '3.1 Rekomendasi'), check('mkKesimpulan', '3.2 Kesimpulan'),
+      check('mkPustaka', 'DAFTAR PUSTAKA', 'dtpus'),
+      note('Daftar pustaka akan selalu menyesuaikan dengan refrensi'),
+    );
+    // Hanya kotak milik mode aktif yang tampil
+    sync.push(() => { boxLaporan.hidden = f.mode === 'makalah'; boxMakalah.hidden = f.mode !== 'makalah'; });
+    sync.forEach((fn) => fn());
+
+    const root = el('div', { class: 'dtpl' },
+      label('Judul laporan/makalah/referat'),
+      text('judul', 'Pemeriksaan / pengamatan...', { maxlength: '300' }),
+      label('Jumlah dan ketentuan referensi'),
+      el('div', { class: 'dtrefs' }, select('refN', REFS), text('refRule', 'Batas tahun, luar/dalam negeri...')),
+      el('div', { class: 'dtmodes' }, ...modeBtns),
+      boxLaporan,
+      boxMakalah,
       label('Ukuran Font'),
       row('Judul dan Blok institusi & Tahun', select('fSampul', SIZES)),
       row('Identitas', select('fIdent', SIZES)),
@@ -95,7 +131,7 @@
     const lock = () => {
       const d = dis();
       root.classList.toggle('off', d);
-      root.querySelectorAll('input, textarea, select').forEach((x) => { x.disabled = d; });
+      root.querySelectorAll('input, textarea, select, button').forEach((x) => { x.disabled = d; });
     };
     lock();
     return { root, lock, set: (nf) => { Object.assign(f, RC.normDocForm(nf)); sync.forEach((fn) => fn()); } };
