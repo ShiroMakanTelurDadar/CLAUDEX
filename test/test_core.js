@@ -64,3 +64,11 @@ assert.deepStrictEqual(RC.parseMargin('4.4.3.3'), { kiri: 4, atas: 4, kanan: 3, 
 assert.strictEqual(RC.normDocForm({ fIsi: 'x', refN: 0 }).fIsi, 12);
 console.log('types OK');
 console.log('core OK');
+// Versi skill dari nama file
+assert.strictEqual(RC.skillVersionFromFile('laporan-akademik-v2.2.zip'), '2.2');
+assert.strictEqual(RC.skillVersionFromFile('shirovideo-v2.10.skill'), '2.10');
+assert.strictEqual(RC.skillVersionFromFile('catatan.md'), '');
+assert.strictEqual(RC.skillNameFromFile('laporan-akademik-v2.2.zip'), 'laporan-akademik');
+assert.strictEqual(RC.cmpVersion('2.10', '2.9'), 1); assert.strictEqual(RC.cmpVersion('2.1', '2.2'), -1);
+assert.strictEqual(RC.cmpVersion('2.2', '2.2.0'), 0); assert.strictEqual(RC.cmpVersion('', '2.2'), null);
+console.log('skill version OK');
