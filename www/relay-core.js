@@ -690,6 +690,22 @@
     const n = String(name || '').split('/').pop().replace(/\.(skill|zip|md)$/i, '').replace(/[-_ ]?v?\d+(\.\d+)*$/i, '');
     return n.toLowerCase();
   }
+  // "laporan-akademik-v2.2.zip" -> "2.2" ('' kalau nama file tidak memuat versi)
+  function skillVersionFromFile(name) {
+    const n = String(name || '').split('/').pop().replace(/\.(skill|zip|md)$/i, '');
+    const m = /[-_ ]?v?(\d+(?:\.\d+)*)$/i.exec(n);
+    return m ? m[1] : '';
+  }
+  // Bandingkan versi "2.10" vs "2.9": 1 kalau a lebih tinggi, -1 kalau lebih rendah, 0 sama. null kalau salah satu kosong.
+  function cmpVersion(a, b) {
+    if (!a || !b) return null;
+    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (x[i] || 0) - (y[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
   // Hasil G.bait mode "skill" -> { kind: ok|has|loggedout|busy|fail, label, detail, retryUrl }
   // retryUrl = tombol unggah tidak ditemukan di halaman ini, coba alamat Skills yang lain.
   function skillVerdict(res) {
@@ -706,7 +722,7 @@
 
   const api = {
     TYPES, typeInfo, attachRe, attachLimit, isAttach, DOC_FORM_DEFAULT, normDocForm, parseMargin, buildDocBrief,
-    skillNameFromFile, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
+    skillNameFromFile, skillVersionFromFile, cmpVersion, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
     buildProgress, pickAccount, measure, budgetHint, shouldStopStage, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
