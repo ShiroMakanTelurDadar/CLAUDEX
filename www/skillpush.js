@@ -10,17 +10,29 @@
   // Alamat unggah langsung dicoba dulu (tanpa klik Add > Upload plugin). Kalau tombol/input unggah tidak ketemu di sana
   // (skill-no-upload), otomatis lanjut ke halaman Plugins biasa. Akun ditentukan cookie sesi tersembunyi, jadi alamat sama dipakai semua akun.
   const SKILL_URLS = ['https://claude.ai/plugins/new/upload', 'https://claude.ai/plugins'];
+  const UPDATE_URL = 'https://claude.ai/plugins';
   const TIMEOUT = 150000;
   const SKILL_EXT_RE = /\.(skill|zip|md)$/i;   // format yang diterima claude.ai: .skill, .zip, .md (.skill tidak harus zip)
   let busy = false, cancelReq = false;
   const LOG_KEY = 'cam_skill_log';   // { 'nama-skill': { at: ms, accounts: [nama akun] } } — catatan pemasangan yang berhasil lewat aplikasi ini
   const readLog = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '{}') || {}; } catch (_) { return {}; } };
   const writeLog = (o) => { try { localStorage.setItem(LOG_KEY, JSON.stringify(o)); } catch (_) {} };
-  const noteInstall = (skill, accName) => {
+  // Catatan juga menyimpan versi terpasang per akun ({ accVer: { 'nama akun': '2.1' } }), dari nama file saat dipasang
+  const noteInstall = (skill, accName, ver) => {
     const o = readLog(); const e = o[skill] || { at: 0, accounts: [] };
     e.at = Date.now(); if (!e.accounts.includes(accName)) e.accounts.push(accName);
+    e.accVer = e.accVer || {}; e.accVer[accName] = ver || '';
     o[skill] = e; writeLog(o);
   };
+  // Perlu update untuk akun ini? Ya kalau skill tercatat terpasang di akun itu lewat aplikasi dan versi file lebih tinggi
+  // (atau versi terpasang tidak diketahui sementara file bernomor versi). Versi file sama/lebih rendah: pasang biasa (timpa).
+  function needsUpdate(skillName, accName, fileVer) {
+    const e = readLog()[skillName];
+    if (!e || !e.accounts.includes(accName) || !fileVer) return false;
+    const have = (e.accVer || {})[accName] || '';
+    const c = RC.cmpVersion(fileVer, have);
+    return c === null ? true : c > 0;
+  }
 
   const ready = () => { const G = g(); return !!(typeof native !== 'undefined' && native && G && G.bait && G.projWrite && R() && R().ready()); };
 
@@ -44,17 +56,18 @@
   }
 
   // Pasang ke satu akun. Mengembalikan { ok, kind, msg } dengan kind: ok | has | loggedout | busy | fail
-  async function installOne(a, file, skillName, force) {
+  // update = hapus versi lama di Plugins (titik tiga > Delete) dulu, lalu pasang file baru. Alamatnya daftar Plugins, bukan halaman unggah.
+  async function installOne(a, file, skillName, force, update) {
     const G = g();
     let last = null;
-    for (const url of SKILL_URLS) {
+    for (const url of (update ? [UPDATE_URL] : SKILL_URLS)) {
       if (cancelReq) return { ok: false, kind: 'fail', msg: 'dibatalkan' };
       let res;
-      try { res = await G.bait({ accountId: a.id, url, mode: 'skill', command: force ? 'force' : '', expect: skillName, uploads: [file.path], timeoutMs: TIMEOUT }); }
+      try { res = await G.bait({ accountId: a.id, url, mode: 'skill', command: update ? 'update' : force ? 'force' : '', expect: skillName, uploads: [file.path], timeoutMs: update ? TIMEOUT + 90000 : TIMEOUT }); }
       catch (e) { res = { state: 'fail', text: 'why:error ' + ((e && e.message) || e) }; }
       last = res;
       const v = RC.skillVerdict(res);
-      if (v.kind !== 'fail' || !v.retryUrl) return Object.assign({ ok: v.kind === 'ok' || v.kind === 'has' }, v, { cards: res.cards || '' });
+      if (v.kind !== 'fail' || !v.retryUrl) return Object.assign({ ok: v.kind === 'ok' || v.kind === 'has' }, v, update && v.kind === 'ok' ? { label: 'diperbarui' } : {}, { cards: res.cards || '' });
     }
     const v = RC.skillVerdict(last || {});
     return Object.assign({ ok: false }, v, { cards: (last && last.cards) || '' });
@@ -67,7 +80,20 @@
     const nameEl = el('div', { class: 'hint2', text: '' });
     let chosen = null;
     const okSet = new Set();   // akun yang sudah terpasang di sesi popup ini (tidak diulang)
-    const describe = () => { nameEl.textContent = chosen ? `${chosen.name} · ${(chosen.size / 1048576).toFixed(1)} MB · nama skill: ${RC.skillNameFromFile(chosen.name) || '?'}` : 'Belum ada file. File disimpan sementara dan dihapus otomatis setelah semua akun terpasang.'; };
+    const startB = el('button', { type: 'button', class: 'btn sm rb', text: 'Pasang' });
+    const fileVer = () => (chosen ? RC.skillVersionFromFile(chosen.name) : '');
+    const skillOf = () => (chosen ? RC.skillNameFromFile(chosen.name) : '');
+    // Akun terpilih yang perlu update (versi file lebih tinggi dari yang tercatat). Tombol berubah jadi "Update" kalau ada.
+    const updList = () => (chosen ? accounts.filter((a) => pool.includes(a.id) && !okSet.has(a.id) && needsUpdate(skillOf(), a.name, fileVer())) : []);
+    const syncBtn = () => { if (!busy) startB.textContent = updList().length ? 'Update' : 'Pasang'; };
+    const describe = () => {
+      const e = chosen ? readLog()[skillOf()] : null;
+      const have = e && e.accVer ? [...new Set(accounts.filter((a) => pool.includes(a.id)).map((a) => (e.accVer || {})[a.name]).filter(Boolean))].join(', ') : '';
+      nameEl.textContent = chosen
+        ? `${chosen.name} · ${(chosen.size / 1048576).toFixed(1)} MB · nama skill: ${skillOf() || '?'} · versi file: ${fileVer() || 'tidak terdeteksi'}${have ? ' · terpasang: ' + have : ''}${updList().length ? ' · akan dihapus lalu dipasang ulang' : ''}`
+        : 'Belum ada file. File disimpan sementara dan dihapus otomatis setelah semua akun terpasang.';
+      syncBtn();
+    };
     const dropFile = async () => { if (chosen) await R().fs.del(chosen.path).catch(() => {}); chosen = null; describe(); };
     const fileIn = el('input', { type: 'file', hidden: true, onchange: async (e) => {
       const f = (e.target.files || [])[0]; e.target.value = '';
@@ -80,22 +106,21 @@
     } });
     let pool = accounts.filter((a) => !(a.check && a.check.state === 'loggedout')).map((a) => a.id);
     const poolEl = el('div', { class: 'rpool spool' });
-    const paint = () => poolEl.replaceChildren(...accounts.map((a) => {
+    const paint = () => { poolEl.replaceChildren(...accounts.map((a) => {
       const on = pool.includes(a.id);
       const out = a.check && a.check.state === 'loggedout';
       return el('button', { type: 'button', class: `rchip ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => { pool = on ? pool.filter((x) => x !== a.id) : pool.concat(a.id); paint(); } },
         el('span', { class: 'rnum', text: on ? '✓' : '' }), el('span', { class: 'rnm', text: shortName(a.name) + (out ? ' (belum login)' : '') }));
-    }));
+    })); describe(); };
     paint();
     const forceCb = el('input', { type: 'checkbox' }); forceCb.checked = true;
-    const startB = el('button', { type: 'button', class: 'btn sm rb', text: 'Pasang' });
     describe();
     R().fs.list(SKILL_DIR).then((l) => { const f = (l || []).find((x) => SKILL_EXT_RE.test(x.path)); if (f && !chosen) { chosen = { path: SKILL_DIR + '/' + f.path, name: f.path, size: f.size || 0 }; describe(); } }).catch(() => {});
     const showList = () => {
       const log = readLog(); const names = Object.keys(log).sort((a, b) => log[b].at - log[a].at);
       const fmt = (t) => { const d = new Date(t); const p2 = (n) => String(n).padStart(2, '0'); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}.${p2(d.getMinutes())}`; };
       const lines = names.length
-        ? names.map((n) => `• ${n}\n   ${fmt(log[n].at)} · ${log[n].accounts.map(shortName).join(', ')}`)
+        ? names.map((n) => `• ${n}\n   ${fmt(log[n].at)} · ${log[n].accounts.map((x) => shortName(x) + ((log[n].accVer || {})[x] ? ' v' + log[n].accVer[x] : '')).join(', ')}`)
         : ['Belum ada catatan. Skill yang berhasil dipasang lewat aplikasi ini akan tercatat di sini.'];
       outEl.textContent = 'Skill yang pernah dipasang lewat aplikasi:\n\n' + lines.join('\n');
     };
@@ -108,7 +133,7 @@
       ), fileIn, nameEl,
       el('div', { class: 'slabel', text: 'Pilih akun (akun yang belum login akan di lewati)' }), poolEl,
       el('label', { class: 'slabel scheck' }, forceCb, el('span', { text: 'Timpa skill yang sudah terpasang/update file skill' })),
-      el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins/new/upload (cadangan: claude.ai/plugins > Add > Upload plugin). Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi).' }),
+      el('div', { class: 'hint2', text: 'Dipasang lewat claude.ai/plugins/new/upload (cadangan: claude.ai/plugins > Add > Upload plugin). Skill butuh Code execution menyala di tiap akun (tidak diubah aplikasi). Tombol Update (versi file lebih tinggi dari yang tercatat): aplikasi membuka claude.ai/plugins, menghapus skill lama (titik tiga > Delete), lalu memasang file baru.' }),
       outEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => { cancelReq = true; try { const G = g(); G && G.cancelCheck && G.cancelCheck(); } catch (_) {} m.remove(); } }),
@@ -123,6 +148,7 @@
       if (typeof checking !== 'undefined' && checking) { toast('Sedang mengecek akun, tunggu sebentar.'); return; }
       if (R().isRunning && R().isRunning()) { toast('Ada proyek estafet yang berjalan. Tunggu atau hentikan dulu.', 5000); return; }
       const skillName = RC.skillNameFromFile(chosen.name) || 'shirovideo';
+      const ver = RC.skillVersionFromFile(chosen.name);
       busy = true; cancelReq = false; checking = true; startB.textContent = 'Batal';
       const lines = [];
       const show = () => { outEl.textContent = lines.join('\n'); };
@@ -131,9 +157,10 @@
           const a = list[i];
           if (cancelReq) { lines.push('Dibatalkan.'); break; }
           lines.push(`(${i + 1}/${list.length}) ${shortName(a.name)} ...`); show();
-          const r = await installOne(a, chosen, skillName, forceCb.checked);
-          lines[lines.length - 1] = `(${i + 1}/${list.length}) ${shortName(a.name)}: ${r.label}${r.detail ? ' · ' + r.detail : ''}`;
-          if (r.ok) { okSet.add(a.id); noteInstall(skillName, a.name); }
+          const upd = needsUpdate(skillName, a.name, ver);
+          const r = await installOne(a, chosen, skillName, forceCb.checked, upd);
+          lines[lines.length - 1] = `(${i + 1}/${list.length}) ${shortName(a.name)}: ${r.label}${ver && r.ok ? ' v' + ver : ''}${r.detail ? ' · ' + r.detail : ''}`;
+          if (r.ok) { okSet.add(a.id); noteInstall(skillName, a.name, ver); }
           if (!r.ok && r.cards) lines.push('   ' + String(r.cards).slice(0, 260));
           show();
           if (r.kind === 'busy') { lines.push('Sesi tersembunyi sedang dipakai. Berhenti.'); break; }
@@ -142,7 +169,7 @@
         if (allOk && !cancelReq) { await dropFile(); lines.push('', 'Semua akun terpasang. File sementara dihapus dari penyimpanan aplikasi.'); }
         else lines.push('', `Terpasang ${okSet.size}/${pool.length} akun. File sementara disimpan supaya bisa diulang untuk akun yang gagal (ketuk Pasang lagi), atau pasang manual lewat Plugins > Add > Upload plugin.`);
         show();
-      } finally { busy = false; checking = false; startB.textContent = 'Pasang'; }
+      } finally { busy = false; checking = false; describe(); }
     };
   }
 
