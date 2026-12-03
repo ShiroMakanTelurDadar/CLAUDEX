@@ -121,15 +121,21 @@
     if (window.Theme) {
       const cur = Theme.get();
       const row = h('div', { class: 'cthemes' });
+      const themeMsg = msgEl();
       for (const t of Theme.list) {
         const [c1, c2, c3] = t.colors;
+        const locked = !Theme.canUse(t.id);   // tema premium terkunci kalau Premium tidak aktif
         const sw = h('i', { style: `--pal: linear-gradient(135deg, ${c1} 0 34%, ${c2} 34% 67%, ${c3} 67% 100%)` });
         row.append(h('button', {
-          type: 'button', class: `ctheme${t.id === cur ? ' on' : ''}`, 'aria-pressed': t.id === cur ? 'true' : 'false', 'aria-label': `Tema ${t.name}`,
-          onclick: () => { Theme.set(t.id); build(); },
-        }, sw, h('span', { text: t.name })));
+          type: 'button', class: `ctheme${t.id === cur ? ' on' : ''}${locked ? ' locked' : ''}`, 'aria-pressed': t.id === cur ? 'true' : 'false',
+          'aria-label': `Tema ${t.name}${t.premium ? (locked ? ' (premium, terkunci)' : ' (premium)') : ''}`,
+          onclick: () => {
+            if (!Theme.set(t.id)) { say(themeMsg, `Tema ${t.name} khusus Premium. Aktifkan Premium untuk memakainya.`); return; }
+            build();
+          },
+        }, sw, h('span', { text: t.name }), h('span', { class: 'ctpro', text: t.premium ? 'PREMIUM' : 'GRATIS' })));
       }
-      bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Tema' }), row));
+      bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Tema' }), row, themeMsg));
     }
 
     // Tema tanpa gambar (Lite): bagian pengaturan gambar tidak dipakai
@@ -138,6 +144,9 @@
         h('p', { class: 'cnote', text: 'Tema Lite tidak memakai gambar, wallpaper, atau animasi. Pilih tema lain untuk mengatur gambar.' })));
       return;
     }
+
+    // Tema Default (hitam-toska): hanya gambar halaman login yang dipakai, jadi hanya itu yang bisa diganti
+    const loginOnly = !!(window.Theme && Theme.loginOnly && Theme.loginOnly());
 
     // --- Tampilan login ---
     const rec = await Auth.media.get();
@@ -162,11 +171,11 @@
       if (f) await pick(f, bgMsg);
     });
     // --- Gambar slide riwayat (satu bubble dengan Tampilan login) ---
-    const hrec = await Auth.media.get('hist');
+    const hrec = loginOnly ? null : await Auth.media.get('hist');
     if (!bodyEl) return;
     if (prevHistUrl) URL.revokeObjectURL(prevHistUrl);
     prevHistUrl = hrec && hrec.blob ? URL.createObjectURL(hrec.blob) : null;
-    const hpv = h('div', { class: 'cprev fade' },
+    const hpv = loginOnly ? null : h('div', { class: 'cprev fade' },
       h('img', { src: prevHistUrl || Auth.media.HIST_DEFAULT_URL, alt: '', draggable: 'false' }));
     const hMsg = msgEl();
     if (flashHist) { say(hMsg, flashHist, true); flashHist = ''; }
@@ -178,11 +187,11 @@
     });
 
     // --- Gambar beranda (latar halaman utama; terikat ke tema) ---
-    const brec = await Auth.media.get('home');
+    const brec = loginOnly ? null : await Auth.media.get('home');
     if (!bodyEl) return;
     if (prevHomeUrl) URL.revokeObjectURL(prevHomeUrl);
     prevHomeUrl = brec && brec.blob ? URL.createObjectURL(brec.blob) : null;
-    const bpv = h('div', { class: 'cprev home' },
+    const bpv = loginOnly ? null : h('div', { class: 'cprev home' },
       h('img', { src: prevHomeUrl || Auth.media.HOME_DEFAULT_URL, alt: '', draggable: 'false' }));
     const bfile = h('input', { type: 'file', accept: 'image/*', hidden: true });
     bfile.addEventListener('change', async () => {
@@ -202,17 +211,19 @@
       h('div', { class: 'ctiles' },
         tile('Halaman login', pv, () => file.click(),
           rec ? async () => { await Auth.media.clear(); flashHist = 'Halaman login dikembalikan ke bawaan.'; await build(); } : null),
-        tile('Slide riwayat', hpv, () => hfile.click(),
-          hrec ? async () => { await Auth.media.clear('hist'); notifyHist(); flashHist = 'Slide riwayat dikembalikan ke bawaan.'; await build(); } : null),
-        tile('Beranda', bpv, () => bfile.click(),
-          brec ? async () => { await Auth.media.clear('home'); notifyHome(); flashHist = 'Beranda dikembalikan ke gambar bawaan.'; await build(); } : null),
+        ...(loginOnly ? [] : [
+          tile('Slide riwayat', hpv, () => hfile.click(),
+            hrec ? async () => { await Auth.media.clear('hist'); notifyHist(); flashHist = 'Slide riwayat dikembalikan ke bawaan.'; await build(); } : null),
+          tile('Beranda', bpv, () => bfile.click(),
+            brec ? async () => { await Auth.media.clear('home'); notifyHome(); flashHist = 'Beranda dikembalikan ke gambar bawaan.'; await build(); } : null),
+        ]),
       ),
-      p_note(),
+      p_note(loginOnly),
       file, hfile, bfile,
       bgMsg, hMsg,
     ));
   }
-  const p_note = () => h('p', { class: 'cnote', text: 'Ketuk kotak untuk mengganti gambar (halaman login juga bisa video). Gambar bisa digeser dan di-zoom sebelum disimpan. Gambar tersimpan per tema: ganti tema akan menampilkan gambar tema itu.' });
+  const p_note = (loginOnly) => h('p', { class: 'cnote', text: loginOnly ? 'Tema Default hanya memakai gambar di halaman login. Ketuk kotak untuk menggantinya dengan gambar atau video milikmu. Gambar bisa digeser dan di-zoom sebelum disimpan. Gambar tersimpan per tema.' : 'Ketuk kotak untuk mengganti gambar (halaman login juga bisa video). Gambar bisa digeser dan di-zoom sebelum disimpan. Gambar tersimpan per tema: ganti tema akan menampilkan gambar tema itu.' });
 
   const notifyHome = () => window.dispatchEvent(new Event('cam:homebg'));
   async function pickHome(f, out) {
