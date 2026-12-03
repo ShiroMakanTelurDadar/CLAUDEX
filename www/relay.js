@@ -897,7 +897,7 @@
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
-    // Jenis proyek: ClauDex = estafet biasa tanpa skill (bawaan), ClauDex S = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
+    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
     let type = 'default';
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
