@@ -651,7 +651,7 @@
   }
 
   // ---------- Proyek: buat, hapus, ekspor ----------
-  // type: 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
+  // type: 'default' | 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
   async function createProject(name, brief, pool, type) {
     const dirs = await fs.dirs('');
     if (dirs.includes(name)) throw new Error('Nama proyek sudah dipakai');
@@ -897,8 +897,8 @@
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
-    // Jenis proyek: Shiro = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
-    let type = 'shiro';
+    // Jenis proyek: ClauDex = estafet biasa tanpa skill (bawaan), ClauDex S = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
+    let type = 'default';
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
