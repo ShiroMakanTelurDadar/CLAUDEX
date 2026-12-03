@@ -1,4 +1,4 @@
-# Claude Account Manager
+# ClauDex
 
 Android app to manage several Claude accounts, track usage limits, and continue stopped projects with one tap.
 Aplikasi Android untuk mengelola beberapa akun Claude, memantau limit pemakaian, dan melanjutkan project yang terhenti dengan satu ketukan.
@@ -75,7 +75,7 @@ Button "📁 Proyek estafet" under the tools row. A project is split into small 
 
 ### Shirovideo mode (skill installed on every account)
 
-When creating a relay project choose **Shirovideo (skill)**. Install `shirovideo-v2.4.skill` (same version) on every account of the pool first, and keep Code execution on. The skill makes its own stages and checkpoints, so the app does not plan anything.
+When creating a relay project choose **ClauDex S** (skill shirovideo; the plain **ClauDex** type uses no skill). Install `shirovideo-v2.4.skill` (same version) on every account of the pool first, and keep Code execution on. The skill makes its own stages and checkpoints, so the app does not plan anything.
 
 - **First session:** the app sends "Pakai skill shirovideo ..." with your description and the files in `In/` (project zip, GLB, `narration.mp3`, `narration.srt`, txt; up to 10 files).
 - **Output:** after every session the app downloads the skill files from the chat: `CHECKPOINT_<slug>.zip`, `LANJUT_DI_AKUN_LAIN_<slug>.txt`, the final `<slug>.zip`, and `KEBUTUHAN_ASET_<slug>.txt`. They are saved in `Out/`. This also runs when the account hit the limit.
@@ -219,7 +219,7 @@ Tombol "📁 Proyek estafet" di bawah baris alat. Proyek dipecah jadi langkah ke
 
 ### Mode Shirovideo (skill terpasang di semua akun)
 
-Saat membuat proyek estafet pilih **Shirovideo (skill)**. Pasang dulu `shirovideo-v2.4.skill` (versi sama) di SEMUA akun pool dan biarkan Code execution menyala. Skill membuat tahap dan checkpoint sendiri, jadi aplikasi tidak menyusun rencana.
+Saat membuat proyek estafet pilih **ClauDex S** (skill shirovideo; jenis **ClauDex** biasa tanpa skill). Pasang dulu `shirovideo-v2.4.skill` (versi sama) di SEMUA akun pool dan biarkan Code execution menyala. Skill membuat tahap dan checkpoint sendiri, jadi aplikasi tidak menyusun rencana.
 
 - **Sesi pertama:** aplikasi mengirim "Pakai skill shirovideo ..." berisi deskripsimu dan file di `In/` (zip proyek, GLB, `narration.mp3`, `narration.srt`, txt; maksimal 10 file).
 - **Keluaran:** tiap sesi selesai, aplikasi mengunduh file skill dari chat: `CHECKPOINT_<slug>.zip`, `LANJUT_DI_AKUN_LAIN_<slug>.txt`, `<slug>.zip` akhir, dan `KEBUTUHAN_ASET_<slug>.txt`. Disimpan di `Out/`. Ini juga jalan saat akun kena limit.
