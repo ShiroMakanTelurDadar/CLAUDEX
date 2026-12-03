@@ -1,4 +1,200 @@
-Limit reset. ${a.projects.length} project siap dilanjutkan.`
+const OLD_CMD = 'Lanjutkan task sebelumnya dari bagian terakhir yang belum selesai.';
+const DEFAULT_CMD = 'Lanjutkan project "{project}" dari bagian terakhir yang belum selesai.';
+const CLAUDE_URL = 'https://claude.ai/new';
+const LOGIN_URL = 'https://claude.ai/login';
+// Kunci penyimpanan per pengguna: diisi setelah login (lihat Auth.key di auth.js)
+let STORE_KEY = 'accounts';
+let SETTINGS_KEY = 'settings';
+let HISTORY_KEY = 'history';
+const HISTORY_MAX = 100;         // jumlah riwayat yang disimpan (yang paling lama dibuang)
+
+const Cap = window.Capacitor || {};
+const P = Cap.Plugins || {};
+const native = !!(Cap.isNativePlatform && Cap.isNativePlatform());
+
+let accounts = [];
+// Batas jumlah akun di aplikasi: versi Free maksimal RelayCore.FREE_LIMITS.maxAccounts (3). Premium aktif (atau mode dev) = tanpa batas.
+// Akun yang sudah ada tidak dihapus kalau melebihi batas, hanya penambahan akun baru yang ditolak.
+const accountCap = () => {
+  const L = window.RelayCore && RelayCore.limitsFor('default', !!(window.Premium && Premium.active()));
+  return L && L.maxAccounts ? L.maxAccounts : Infinity;
+};
+const capMsg = () => `Versi Free maksimal ${accountCap()} akun. Aktifkan Premium di Control > Premium untuk menambah lebih banyak.`;
+
+const openIds = new Set();   // akun yang panel detailnya terbuka
+const cards = new Map();     // id akun -> elemen kartu
+
+// Status sesaat dari halaman claude.ai (tidak disimpan ke penyimpanan)
+const BUSY_TTL = 12000;          // ms: busy dianggap berhenti kalau tidak ada heartbeat selama ini
+const RESUME_DELAY = 2500;       // ms: jeda supaya info reset sempat terbaca sebelum browser terbuka
+const RESUME_GUARD = 60000;      // ms: cegah auto-continue ganda untuk akun yang sama
+const busyAt = new Map();        // id akun -> waktu terakhir Claude terlihat bekerja
+const limitSeenAt = new Map();   // id akun -> waktu banner limit terakhir terlihat
+const resumeAt = new Map();      // id akun -> waktu auto-continue terakhir
+const resumeWhy = new Map();     // id akun -> sumber pemicu ('page' atau 'check') untuk teks info
+const CHECK_TIMEOUT = 240000;    // ms (4 menit): batas waktu cek satu akun di belakang layar. Cek berhenti begitu hasil jelas. Kalau 25 detik belum ada hasil, halaman di-refresh sekali dan ditunggu sampai batas ini
+const RESUME_TTL = 2 * 3600 * 1000;     // ms: tombol Continue hijau dianggap basi kalau tidak ada laporan baru selama ini
+const CHECK_BUSY_TTL = 10 * 60 * 1000;  // ms: hasil cek "busy" dianggap basi setelah ini
+let checking = false;            // sedang cek semua akun
+let cancelReq = false;           // tombol Cek ditahan 1 detik: batalkan pengecekan yang sedang berjalan
+let resumeBusy = false;          // sedang membuka browser untuk auto-continue (satu akun pada satu waktu)
+let checkBtn = null;             // tombol "Cek semua akun"
+let checkingId = null;           // akun yang sedang dicek di belakang layar
+let autoSel = null;              // pilihan interval cek otomatis
+let autoHint = null;             // teks jadwal cek otomatis
+let firstGuide = null;           // petunjuk mengambang sebelum cek pertama
+let autoHoldUntil = 0;           // ms: jeda sebelum cek otomatis dicoba lagi (mis. browser sedang terbuka)
+// Pilihan interval cek otomatis (menit). 0 = mati.
+const AUTO_OPTS = [[0, 'Mati'], [30, '30 menit'], [60, '1 jam'], [120, '2 jam'], [300, '5 jam']];
+// lastAuto = patokan jadwal cek otomatis berikutnya.
+// quietOn/quietStart/quietEnd = jam tenang (tidak ada cek otomatis berkala). quietEndDay / quietPreDay = tanggal cek jam tenang terakhir (sekali per hari).
+// firstDone = cek pertama kali pakai sudah dijalankan.
+const settings = { autoMin: 60, lastAuto: 0, baitOn: true, lastBait: 0, quietOn: true, quietStart: '01:00', quietEnd: '05:00', quietEndDay: '', quietPreDay: '', firstDone: false };
+
+// ---------- Fitur pancingan ----------
+// Tiap akun: chat baru -> kirim "Hi" -> begitu ada kalimat balasan Claude, pancingan selesai -> catat limit / free di memori sementara.
+// Sesi pertama = tombol 🎣 (cek otomatis menunggu itu). Sesudahnya tiap BAIT_INTERVAL (3 jam): begitu cek otomatis mau jalan dan sudah 3 jam sejak pancingan terakhir, cek itu didahului pancingan.
+const BAIT_INTERVAL = 3 * 3600 * 1000;
+const BAIT_TIMEOUT = 240000;     // ms (4 menit): batas waktu satu langkah pancingan per akun (muat halaman + tunggu balasan Claude)
+let baitMemory = new Map();      // id akun -> {state, text, chatUrl, at, verified, deleted, mismatch}. Hanya di RAM, dikosongkan begitu pengecekan selesai memakainya.
+let quietBtn = null;              // tombol 🌙 jam tenang
+let baitRunBtn = null;           // tombol 🎣: ketuk = ON / OFF pancingan, tahan 1 detik = pancing sekarang
+
+// ---------- Continue di latar belakang dan pantau "selesai berpikir" ----------
+const CONTINUE_TIMEOUT = 50000;  // ms: batas waktu kirim Continue di sesi tersembunyi (termasuk muat + refresh halaman)
+const WATCH_EVERY = 60000;       // ms: jeda pengecekan ulang akun yang Claude-nya sedang bekerja
+const WATCH_MAX = 90 * 60 * 1000;   // ms: berhenti memantau kalau tidak selesai-selesai
+const watching = new Map();      // id akun -> waktu mulai dipantau (Claude terlihat bekerja, menunggu selesai)
+let watchNext = 0;               // ms: waktu pantau berikutnya
+
+const fmt = new Intl.DateTimeFormat('id-ID', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+});
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const pad = (n) => String(n).padStart(2, '0');
+
+// ---------- Penyimpanan ----------
+async function loadAccounts() {
+  try {
+    const raw = native && P.Preferences
+      ? (await P.Preferences.get({ key: STORE_KEY })).value
+      : localStorage.getItem(STORE_KEY);
+    const list = JSON.parse(raw || '[]');
+    if (!Array.isArray(list)) return [];
+    for (const a of list) {
+      if (!Array.isArray(a.projects)) a.projects = [];
+      if (typeof a.percent !== 'number') a.percent = 100;
+      if (!Array.isArray(a.notes)) a.notes = [];
+      migrateMemo(a);
+    }
+    return list;
+  } catch { return []; }
+}
+async function saveAccounts() {
+  syncBg();
+  const raw = JSON.stringify(accounts);
+  try {
+    if (native && P.Preferences) await P.Preferences.set({ key: STORE_KEY, value: raw });
+    else localStorage.setItem(STORE_KEY, raw);
+  } catch {}
+}
+
+async function loadSettings() {
+  try {
+    const raw = native && P.Preferences
+      ? (await P.Preferences.get({ key: SETTINGS_KEY })).value
+      : localStorage.getItem(SETTINGS_KEY);
+    const st = JSON.parse(raw || 'null');
+    if (st && typeof st === 'object') {
+      if (AUTO_OPTS.some(([m]) => m === st.autoMin)) settings.autoMin = st.autoMin;
+      if (typeof st.lastAuto === 'number') settings.lastAuto = st.lastAuto;
+      if (typeof st.baitOn === 'boolean') settings.baitOn = st.baitOn;
+      if (typeof st.lastBait === 'number') settings.lastBait = st.lastBait;
+      if (typeof st.quietOn === 'boolean') settings.quietOn = st.quietOn;
+      if (/^\d{2}:\d{2}$/.test(st.quietStart || '')) settings.quietStart = st.quietStart;
+      if (/^\d{2}:\d{2}$/.test(st.quietEnd || '')) settings.quietEnd = st.quietEnd;
+      if (typeof st.quietEndDay === 'string') settings.quietEndDay = st.quietEndDay;
+      if (typeof st.quietPreDay === 'string') settings.quietPreDay = st.quietPreDay;
+      // Pengguna lama (pengaturan sudah tersimpan sebelum fitur ini) tidak dianggap pemakaian pertama
+      settings.firstDone = typeof st.firstDone === 'boolean' ? st.firstDone : true;
+    }
+  } catch {}
+  // Pemakaian pertama: hitungan jadwal mulai dari sekarang
+  if (!settings.lastAuto) { settings.lastAuto = Date.now(); saveSettings(); }
+  // lastBait = 0 (belum pernah memancing): pancingan otomatis baru aktif setelah tombol 🎣 dijalankan sekali. Cek otomatis tidak menunggu itu.
+}
+// ---------- Riwayat pancingan & pengecekan ----------
+// Tiap item: {id, at (ms), kind: 'check' | 'bait', ok (true = berhasil dijalankan), detail}
+let histLog = [];
+let histDrawer = null;           // elemen slide riwayat
+let histBackdrop = null;
+let histListEl = null;
+let histImgEl = null;            // wallpaper slide riwayat (seluruh tinggi slide)
+let histImgUrl = null;           // object URL gambar buatan pengguna
+
+async function loadHistory() {
+  try {
+    const raw = native && P.Preferences
+      ? (await P.Preferences.get({ key: HISTORY_KEY })).value
+      : localStorage.getItem(HISTORY_KEY);
+    const list = JSON.parse(raw || '[]');
+    histLog = Array.isArray(list)
+      ? list.filter((h) => h && typeof h.at === 'number' && (h.kind === 'check' || h.kind === 'bait')).slice(0, HISTORY_MAX)
+      : [];
+  } catch { histLog = []; }
+}
+async function saveHistory() {
+  const raw = JSON.stringify(histLog);
+  try {
+    if (native && P.Preferences) await P.Preferences.set({ key: HISTORY_KEY, value: raw });
+    else localStorage.setItem(HISTORY_KEY, raw);
+  } catch {}
+}
+function addHistory(kind, ok, detail, at, info) {
+  const item = { id: uid(), at: at || Date.now(), kind, ok: !!ok, detail: detail || '' };
+  if (info && info.fails && info.fails.length) item.info = info;
+  histLog.unshift(item);
+  histLog.sort((x, y) => y.at - x.at);
+  if (histLog.length > HISTORY_MAX) histLog.length = HISTORY_MAX;
+  saveHistory();
+  renderHistory();
+}
+
+async function saveSettings() {
+  syncBg();
+  const raw = JSON.stringify(settings);
+  try {
+    if (native && P.Preferences) await P.Preferences.set({ key: SETTINGS_KEY, value: raw });
+    else localStorage.setItem(SETTINGS_KEY, raw);
+  } catch {}
+}
+
+// ---------- Command ----------
+const cmdTemplate = (a) => (!a.command || a.command === OLD_CMD ? DEFAULT_CMD : a.command);
+const buildCommand = (a, p) => cmdTemplate(a).split('{project}').join(p.name);
+
+// ---------- Notifikasi (dijadwalkan di sistem, jalan walau app ditutup) ----------
+const notifId = (id) => {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return Math.abs(h) % 2147483000 + 1;
+};
+
+async function scheduleAll() {
+  if (!native || !P.LocalNotifications) return;
+  const LN = P.LocalNotifications;
+  try {
+    const pending = await LN.getPending();
+    if (pending.notifications.length) await LN.cancel({ notifications: pending.notifications });
+    const now = Date.now();
+    const items = accounts
+      .filter((a) => a.status === 'working' && a.resetAt && !a.notified && Date.parse(a.resetAt) > now)
+      .map((a) => ({
+        id: notifId(a.id),
+        title: `${a.name} sudah reset`,
+        body: a.projects.length
+          ? `Limit reset. ${a.projects.length} project siap dilanjutkan.`
           : 'Jatah token sudah kembali.',
         schedule: { at: new Date(a.resetAt), allowWhileIdle: true },
         extra: { accountId: a.id },
@@ -565,9 +761,10 @@ function importData() {
     try { data = JSON.parse(area.value.trim()); } catch { toast('Teks backup tidak valid.'); return; }
     const list = Array.isArray(data) ? data : (data && data.accounts);
     if (!Array.isArray(list)) { toast('Tidak ada akun di backup.'); return; }
-    let n = 0;
+    let n = 0, skipped = 0;
     for (const raw of list) {
       if (!raw || typeof raw !== 'object' || !raw.id || !raw.name) continue;
+      if (!accounts.some((x) => x.id === raw.id) && accounts.length >= accountCap()) { skipped++; continue; }   // akun baru melewati batas Free
       const a = {
         status: 'free', percent: 100, resetAt: null, notified: false, command: DEFAULT_CMD,
         projects: [], notes: [], notesOn: false, chatUrl: null, ...raw,
@@ -580,10 +777,10 @@ function importData() {
       if (cur) Object.assign(cur, a); else accounts.push(a);
       n++;
     }
-    if (!n) { toast('Tidak ada akun valid di backup.'); return; }
+    if (!n) { toast(skipped ? capMsg() : 'Tidak ada akun valid di backup.', skipped ? 6000 : undefined); return; }
     closeModal();
     commit();
-    toast(`${n} akun dipulihkan.`);
+    toast(skipped ? `${n} akun dipulihkan, ${skipped} dilewati. ${capMsg()}` : `${n} akun dipulihkan.`, skipped ? 7000 : undefined);
   };
   openModal(closeModal,
     el('div', { class: 'mtitle', text: 'Impor data' }),
@@ -783,7 +980,7 @@ function initHistory() {
 // Gambar bawah slide riwayat: buatan pengguna (Control > Tampilan > Slide riwayat) atau gambar bawaan
 async function applyHistImg() {
   if (!histImgEl) return;
-  if (window.Theme && Theme.noImages && Theme.noImages()) { histImgEl.firstChild.removeAttribute('src'); return; }   // tema Lite: tanpa gambar
+  if (window.Theme && Theme.noWallpaper && Theme.noWallpaper()) { histImgEl.firstChild.removeAttribute('src'); return; }   // tema Lite dan Toska: tanpa gambar riwayat
   const img = histImgEl.firstChild;
   let rec = null;
   try { rec = window.Auth && Auth.media ? await Auth.media.get('hist') : null; } catch {}
@@ -799,7 +996,7 @@ async function applyHomeImg() {
  try {
   const bg = document.querySelector('.bg');
   if (!bg) return;
-  if (window.Theme && Theme.noImages && Theme.noImages()) { const old = bg.querySelector('.homeimg'); if (old) old.remove(); return; }   // tema Lite: tanpa gambar
+  if (window.Theme && Theme.noWallpaper && Theme.noWallpaper()) { const old = bg.querySelector('.homeimg'); if (old) old.remove(); return; }   // tema Lite dan Toska: tanpa gambar beranda
   let box = bg.querySelector('.homeimg');
   if (!box) { box = el('div', { class: 'homeimg', 'aria-hidden': 'true' }, el('img', { alt: '', draggable: 'false' })); bg.append(box); }
   let rec = null;
@@ -2050,6 +2247,7 @@ document.getElementById('addForm').addEventListener('submit', (e) => {
   const input = document.getElementById('newName');
   const name = input.value.trim();
   if (!name) return;
+  if (accounts.length >= accountCap()) { toast(capMsg(), 6000); return; }
   accounts.push({
     id: uid(), name, status: 'free', percent: 100,
     resetAt: null, notified: false, command: DEFAULT_CMD, projects: [],
@@ -2061,6 +2259,7 @@ document.getElementById('addForm').addEventListener('submit', (e) => {
 
 (async function init() {
   await Auth.ready;   // tunggu login berhasil
+  if (window.Theme && Theme.enforce) Theme.enforce();   // tema premium (Petronas, Oracle) kembali ke Toska kalau Premium tidak aktif
   STORE_KEY = Auth.key('accounts');
   SETTINGS_KEY = Auth.key('settings');
   HISTORY_KEY = Auth.key('history');
