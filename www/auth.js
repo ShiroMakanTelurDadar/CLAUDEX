@@ -65,7 +65,7 @@
   // Tema Petronas (default) memakai kunci lama supaya gambar buatan pengguna yang sudah ada tetap terbaca; tema lain punya kunci sendiri.
   const themeId = () => (window.Theme && Theme.get()) || 'default';
   const themeKey = (k) => (themeId() === 'default' ? k : k + '@' + themeId());
-  const ASSET_SUFFIX = { default: 'petronas', oracle: 'oracle' };
+  const ASSET_SUFFIX = { default: 'petronas', oracle: 'oracle', toska: 'toska' };
   const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';   // 1 px kosong: tema tanpa gambar
   const themeAsset = (name) => (window.Theme && Theme.noImages && Theme.noImages())
     ? BLANK_IMG
