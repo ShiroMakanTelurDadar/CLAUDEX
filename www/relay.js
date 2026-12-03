@@ -154,7 +154,8 @@
   // type = jenis proyek (shiro / doc / kosong = proyek lama: hanya zip). Jenis baru boleh melampirkan mp3, glb, docx, pdf, gambar, dst. (lihat RC.TYPES)
   async function inZips(name, type) {
     const re = RC.attachRe(type);
-    return (await fs.list(jp(name, 'In'))).filter((f) => re.test(f.path)).slice(0, RC.attachLimit(type));
+    const L = RC.limitsFor(type, isPro());
+    return (await fs.list(jp(name, 'In'))).filter((f) => re.test(f.path)).slice(0, L ? Math.min(L.maxAttach, RC.attachLimit(type)) : RC.attachLimit(type));
   }
   async function attachmentsFor(job, cur) {
     // Permintaan rencana: zip dari pemilik proyek ikut dilampirkan supaya rencana dibuat berdasarkan isinya
@@ -166,22 +167,26 @@
     if (job.type === 'doc' && (await fs.read(jp(job.name, 'In/brief.md')))) ups.push(jp(job.name, 'In/brief.md'));
     return ups;
   }
-  function hintFor(job) { return RC.budgetHint(job.stats); }
+  function hintFor(job) { return job.type === 'default' && limitsOf(job) ? '' : RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
+  // Batas Claudex Free (null = tanpa batas: jenis lain, proyek lama, atau premium aktif)
+  const isPro = () => !!(window.Premium && Premium.active());
+  const limitsOf = (job) => RC.limitsFor(job && job.type, isPro());
+  const maxStagesFor = (job) => { const L = limitsOf(job); return L ? Math.min(maxStages(), L.maxSteps) : maxStages(); };
   async function promptFor(job, cur) {
     if (cur.kind === 'plan') {
       let brief = await fs.read(jp(job.name, 'In/brief.md')) || '';
       const zs = await inZips(job.name, job.type);
       if (zs.length) brief += `\n\n[Lampiran dari pemilik proyek: ${zs.map((f) => f.path).join(', ')}. Buka lampiran itu dan pelajari isinya sebelum membuat rencana.]`;
-      return RC.buildPlanPrompt(brief, await readInFiles(job.name, job.type), { maxSteps: maxStages(), hint: hintFor(job), type: job.type });
+      return RC.buildPlanPrompt(brief, await readInFiles(job.name, job.type), { maxSteps: maxStagesFor(job), hint: hintFor(job), type: job.type, saver: !limitsOf(job) });
     }
-    if (cur.kind === 'split') return RC.buildSplitPrompt(job.plan, cur.index, job.split && job.split.why, Math.max(2, Math.min(5, maxStages() - job.plan.steps.length + 1)));
+    if (cur.kind === 'split') return RC.buildSplitPrompt(job.plan, cur.index, job.split && job.split.why, Math.max(2, Math.min(5, maxStagesFor(job) - job.plan.steps.length + 1)));
     return stepPromptText(job, cur.step, cur.index, RC.buildProgress(job.name, job.plan, job.steps), await readInFiles(job.name, job.type), await fs.read(jp(job.name, 'In/brief.md')) || '');
   }
   // Satu-satunya tempat prompt tahap disusun: dipakai promptFor (JS) dan chainSpecFor (prompt untuk native), supaya keduanya tidak bisa berbeda
   function stepPromptText(job, step, index, progress, inFiles, brief) {
     return RC.buildStepPrompt({
-      plan: job.plan, step, index, inFiles, hint: hintFor(job), type: job.type,
+      plan: job.plan, step, index, inFiles, hint: hintFor(job), type: job.type, saver: !limitsOf(job),
       prevZip: index > 0 ? job.plan.steps[index - 1].zip : '', progress, brief,
     });
   }
@@ -247,6 +252,7 @@
     if (running) { toast('Ada proyek lain yang sedang berjalan.'); return; }
     const G = g();
     if (!ready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
+    { const j0 = await loadJob(name); if (j0 && premiumLocked(j0.type)) { toast('Proyek ini memakai jenis Premium. Aktifkan kode di Control > Premium.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && !String((j0.form && j0.form.judul) || '').trim()) { toast('Isi judul laporan di template dulu.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan) { const b0 = await fs.read(jp(name, 'In/brief.md')); if (!b0 || b0.trim().length < 20) { toast('Tulis brief proyek di kolom chat dulu (minimal 20 karakter).', 6000); return; } } }
     if (typeof checking !== 'undefined' && (checking || (typeof resumeBusy !== 'undefined' && resumeBusy))) { toast('Tunggu pengecekan akun selesai dulu.'); return; }
@@ -472,7 +478,7 @@
 
     // ---- Rencana ----
     if (cur.kind === 'plan') {
-      const r = RC.parsePlan(text, maxStages());
+      const r = RC.parsePlan(text, maxStagesFor(job));
       if (r.ok) {
         job.plan = r.plan; job.steps = {};
         for (const s of r.plan.steps) job.steps[s.id] = { status: 'pending', got: [] };
@@ -493,7 +499,7 @@
 
     // ---- Pecah tahap ----
     if (cur.kind === 'split') {
-      const r = RC.applySplit(job.plan, cur.index, text, maxStages());
+      const r = RC.applySplit(job.plan, cur.index, text, maxStagesFor(job));
       if (r.ok) {
         const old = job.steps; const steps = {};
         r.plan.steps.forEach((s, i) => { const prev = i < cur.index ? old['s' + (i + 1)] : null; steps[s.id] = prev || { status: 'pending', got: [] }; });
@@ -634,6 +640,7 @@
       if (i < 0) { notice('Semua tahap sudah selesai', 'Tidak ada tahap yang perlu dipecah.'); return; }
       job.split = { index: i, why: job.error || `tahap ${job.plan.steps[i].id} gagal`, go: false };
     }
+    { const L = limitsOf(job); if (L && job.plan.steps.length >= L.maxSteps) { notice('Batas Claudex Free', `Claudex Free maksimal ${L.maxSteps} tahap, tahap tidak bisa dipecah lagi. Aktifkan Premium (Control > Premium) atau ulangi tahap ini dengan ▶.`); return; } }
     if (job.plan.steps.length >= maxStages()) {
       // Batas tahap tercapai: naikkan sedikit otomatis (maksimal batas keras), jangan berhenti diam-diam
       const next = RC.clampSteps(maxStages() + 3);
@@ -653,6 +660,11 @@
   // ---------- Proyek: buat, hapus, ekspor ----------
   // type: 'default' | 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
   async function createProject(name, brief, pool, type) {
+    { const L = RC.limitsFor(type, isPro());
+      if (L) {
+        if (pool.length > L.maxPool) throw new Error(`Claudex Free maksimal ${L.maxPool} akun per proyek. Aktifkan Premium untuk lebih banyak.`);
+        if (jobs.filter((j) => j.type === 'default').length >= L.maxProjects) throw new Error(`Claudex Free maksimal ${L.maxProjects} proyek. Hapus proyek lama atau aktifkan Premium.`);
+      } }
     const dirs = await fs.dirs('');
     if (dirs.includes(name)) throw new Error('Nama proyek sudah dipakai');
     const t = RC.typeInfo(type) ? type : '';
@@ -894,6 +906,8 @@
   // Form proyek baru: hanya judul dan akun. Brief ditulis nanti di kolom chat halaman proyek (halaman estafet), bukan di sini.
   // Akun dipilih dengan mengetuk gelembungnya. Angka di gelembung = urutan prioritas = urutan ketukan.
   // onCreated(nama) dipanggil setelah proyek dibuat.
+  // Jenis premium terkunci kalau kode premium belum aktif
+  const premiumLocked = (t) => RC.needsPremium(t) && !(window.Premium && Premium.active());
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
@@ -902,9 +916,9 @@
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
-        type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
-        onclick: () => { type = T.id; paintType(); },
-      }, el('span', { class: 'rttitle', text: T.label }), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: l === 'FUNGSI' ? 'rth' : 'rtp', text: l }))))));
+        type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}${premiumLocked(T.id) ? ' locked' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
+        onclick: () => { if (premiumLocked(T.id)) { toast(`${T.label} khusus Premium. Masukkan kode di Control > Premium.`, 5000); return; } type = T.id; paintType(); },
+      }, el('span', { class: 'rttitle', text: T.label }), el('span', { class: `rttier ${T.tier === 'premium' ? 'pro' : 'free'}`, text: T.tier === 'premium' ? (premiumLocked(T.id) ? '🔒 PREMIUM' : 'PREMIUM') : 'FREE' }), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: /^[A-Z ]+$/.test(l) ? 'rth' : 'rtp', text: l }))))));
     };
     paintType();
     // pool = id akun yang dicentang, urut sesuai ketukan. Awalnya semua akun yang tidak limit, urut daftar.
@@ -937,6 +951,7 @@
             const name = RC.safeName(nameIn.value);
             if (!name) { errEl.textContent = 'Judul proyek kosong atau tidak valid.'; return; }
             if (!pool.length) { errEl.textContent = 'Pilih minimal satu akun.'; return; }
+            if (premiumLocked(type)) { errEl.textContent = 'Jenis ini khusus Premium.'; return; }
             try { const old = await oldOutputs(name); if (old.length) await askCleanOld(old); } catch (_) {}
             try { await createProject(name, '', pool, type); } catch (e) { errEl.textContent = String((e && e.message) || e); return; }
             m.remove();
