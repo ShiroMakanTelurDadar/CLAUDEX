@@ -844,70 +844,46 @@
     document.body.append(listPage);
   }
 
-  // ---------- Gagang di tepi kanan halaman utama ----------
-  // Lingkaran tipis (nyaris transparan) bertanda panah kiri. Harus disentuh LALU digeser ke kiri untuk membuka daftar proyek estafet;
-  // sekadar ketuk tidak membuka apa pun. Selama disentuh, lapisan pelindung menutup seluruh halaman utama supaya tidak ada tombol / kartu
-  // yang ikut tersentuh, dan gulir halaman ditahan.
+  // ---------- Tombol buka halaman estafet (kanan bawah, ikon aplikasi) ----------
+  // Cukup diketuk: daftar proyek estafet terbuka. Selama disentuh dan sesaat sesudahnya, lapisan pelindung menutup seluruh halaman utama
+  // supaya tidak ada tombol / kartu di belakangnya yang ikut tertekan (termasuk klik susulan setelah jari diangkat).
   function buildHandle() {
     if (document.getElementById('pgHandle')) return;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2.6'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M19 12H5M11 6l-6 6 6 6');
-    svg.append(path);
-    const h = el('div', { id: 'pgHandle', class: 'pghandle', role: 'button', 'aria-label': 'Sentuh dan geser ke kiri untuk membuka halaman estafet' }, svg);
+    const h = el('button', { id: 'pgHandle', type: 'button', class: 'pghandle', 'aria-label': 'Buka halaman estafet' }, el('img', { src: 'assets/logo-icon.png', alt: '', draggable: 'false' }));
     const shield = el('div', { id: 'pgShield', class: 'pgshield' });
     document.body.append(shield, h);
 
-    let d = null;   // { id, x0, y0, t0, dx, moved, w }
-    const begin = (e) => {
+    let d = null;   // { id, x0, y0 }
+    let holdT = 0;
+    const hold = (ms) => { shield.classList.add('on', 'keep'); clearTimeout(holdT); holdT = setTimeout(() => shield.classList.remove('on', 'keep'), ms); };
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    h.addEventListener('pointerdown', (e) => {
       if (d || topPage() || swipeBlocked(h)) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      d = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), dx: 0, moved: false, w: window.innerWidth };
+      d = { id: e.pointerId, x0: e.clientX, y0: e.clientY };
       try { h.setPointerCapture(e.pointerId); } catch (_) {}
-      shield.classList.add('on');
+      hold(5000);
       h.classList.add('held');
-      e.preventDefault();
-    };
-    const move = (e) => {
-      if (!d || e.pointerId !== d.id) return;
-      d.dx = e.clientX - d.x0;
-      if (!d.moved) {
-        if (Math.abs(d.dx) < 8) { e.preventDefault(); return; }
-        if (d.dx > 0) { e.preventDefault(); return; }   // ke kanan: abaikan
-        d.moved = true;
-        prepareList();
-        document.body.classList.remove('chat-settled');
-        listPage.classList.add('drag');
-      }
-      const x = Math.max(0, d.w + Math.min(0, d.dx));
-      listPage.style.transform = `translateX(${x}px)`;
-      h.style.transform = `translateX(${Math.min(0, d.dx)}px)`;
-      e.preventDefault();
-    };
+      stop(e);
+    });
+    h.addEventListener('pointermove', (e) => { if (d && e.pointerId === d.id) stop(e); });
     const finish = (e, cancelled) => {
-      if (!d || (e && e.pointerId !== d.id)) return;
+      if (!d || e.pointerId !== d.id) return;
       const s = d; d = null;
       try { h.releasePointerCapture(s.id); } catch (_) {}
-      shield.classList.remove('on');
       h.classList.remove('held');
-      h.style.transform = '';
-      if (!s.moved) return;   // hanya disentuh / diketuk: tidak terjadi apa-apa
-      const dt = Math.max(1, Date.now() - s.t0);
-      const far = -s.dx > s.w * 0.25 || (-s.dx > 60 && -s.dx / dt > 0.6);
-      listPage.classList.remove('drag');
-      listPage.style.transform = '';
-      if (!cancelled && far) openList();
-      else { settle(listPage); }
+      hold(500);   // klik susulan setelah jari diangkat jatuh ke lapisan ini, bukan ke tombol di belakangnya
+      stop(e);
+      const moved = Math.hypot(e.clientX - s.x0, e.clientY - s.y0) > 24;
+      if (!cancelled && !moved) openList();
     };
-    h.addEventListener('pointerdown', begin);
-    h.addEventListener('pointermove', move);
     h.addEventListener('pointerup', (e) => finish(e, false));
     h.addEventListener('pointercancel', (e) => finish(e, true));
-    h.addEventListener('lostpointercapture', (e) => finish(e, true));
+    h.addEventListener('click', stop);
     h.addEventListener('contextmenu', (e) => e.preventDefault());
-    // Dari tepi kanan layar: sentuh area sempit di tepi juga cukup (target sentuh lebih besar dari lingkarannya)
+    shield.addEventListener('click', stop);
+    shield.addEventListener('pointerdown', stop);
+    shield.addEventListener('pointerup', stop);
   }
   buildHandle();
 
