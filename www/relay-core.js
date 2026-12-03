@@ -461,12 +461,12 @@
     return lines.join('\n');
   }
 
-  // ---------- Jenis proyek: ClauDex (default, tanpa skill), ClauDex S (id 'shiro': video, skill shirovideo) dan Doc (laporan akademik, skill laporan-akademik) ----------
+  // ---------- Jenis proyek: Claudex (default, tanpa skill), Claudex S (id 'shiro': video, skill shirovideo) dan Claudex Doc (laporan akademik, skill laporan-akademik) ----------
   // Proyek lama tanpa job.type tetap memakai prompt umum di atas. Jenis baru memakai alur estafet yang sama (rencana -> tahap -> zip kumulatif),
   // hanya prompt, aturan tahap, dan jenis lampiran yang menyesuaikan skill.
   const TYPES = {
     default: {
-      id: 'default', label: 'ClauDex', sub: 'Estafet akun biasa, chat biasa tanpa skill', skill: '',
+      id: 'default', label: 'Claudex', sub: 'Estafet akun biasa, chat biasa tanpa skill', skill: '',
       about: [
         'Tulis permintaan di kolom chat, lampirkan file bila perlu. Hasil: zip berisi file hasil kerja.',
         'FUNGSI',
@@ -476,7 +476,7 @@
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|csv|json|xml|html?|css|jsx?|tsx?|py|java|kt|c|cpp|h|go|rs|php|rb|sql|sh|ya?ml|png|jpe?g|webp)$/i, attachMax: 8,
     },
     shiro: {
-      id: 'shiro', label: 'ClauDex S', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
+      id: 'shiro', label: 'Claudex S', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
       about: [
         'Tulis topik video, lampirkan aset. Hasil: naskah, narasi, dan proyek Remotion (zip).',
         'FUNGSI',
@@ -486,7 +486,7 @@
       attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
     },
     doc: {
-      id: 'doc', label: 'Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
+      id: 'doc', label: 'Claudex Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
       about: [
         'Isi template (judul, referensi, bagian, font, margin). Hasil: zip berisi laporan.docx.',
         'FUNGSI',
@@ -527,7 +527,7 @@
     '- Hasil pengamatan hanya dari data pengguna (angka atau kondisi sampel di brief atau lampiran). Tanpa data, tulis `[Isi hasil pengamatan]`. Gambar dan keterangan gambar ditambahkan pengguna secara manual.',
     '- Identitas yang tidak diberikan ditulis `[Nama]`, `[NIM]`, dan seterusnya. Jangan dikarang.',
   ].join('\n');
-  // Jenis default (ClauDex): chat biasa, tanpa skill apa pun, tanpa aturan khusus bidang
+  // Jenis default (Claudex): chat biasa, tanpa skill apa pun, tanpa aturan khusus bidang
   const DEFAULT_RULES = [
     'ATURAN JENIS CLAUDEX (chat biasa, tanpa skill):',
     '- JANGAN memakai skill apa pun. Kerjakan sebagai chat biasa dengan kemampuan bawaan: baca lampiran, tulis atau ubah file di sandbox.',
@@ -598,7 +598,7 @@
   function typedStageRules(t, zip, prevZip, last) {
     if (t === 'default') {
       return [
-        'ATURAN TAHAP (wajib, jenis ClauDex):',
+        'ATURAN TAHAP (wajib, jenis Claudex):',
         '- Ruang kerja: /home/claude/kerja. Semua file hasil kerja ada di folder itu.',
         prevZip
           ? `- Lampiran chat ini: \`${prevZip}\` = isi folder kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ, jangan menulis ulang dari nol.`
