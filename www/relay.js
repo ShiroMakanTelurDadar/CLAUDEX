@@ -41,7 +41,12 @@
   const jp = (name, rest) => `${name}/${rest}`;
 
   async function loadJob(name) {
-    try { const t = await fs.read(jp(name, 'State/job.json')); return t ? JSON.parse(t) : null; } catch (_) { return null; }
+    try {
+      const t = await fs.read(jp(name, 'State/job.json'));
+      const j = t ? JSON.parse(t) : null;
+      if (j && j.type === 'plus') j.type = 'default';   // 'plus' pernah dipakai sebentar, kini jadi Claudex S (id default)
+      return j;
+    } catch (_) { return null; }
   }
   const saveJob = (job) => {
     RC.timerTick(job, Date.now());
@@ -911,7 +916,7 @@
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
-    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = Claudex premium (tanpa batas), Doc = laporan akademik (skill laporan-akademik), vid = video (skill shirovideo). Deretan kartu digeser kiri-kanan. Wajib dipilih satu.
+    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = estafet biasa tanpa skill (bawaan, versi Free ada batas), Doc = laporan akademik (skill laporan-akademik), vid = video (skill shirovideo). Deretan kartu digeser kiri-kanan. Wajib dipilih satu.
     let type = 'default';
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
