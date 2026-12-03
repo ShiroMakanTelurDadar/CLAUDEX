@@ -80,6 +80,23 @@
       accMsg,
     ));
 
+    // --- Premium: kode lisensi membuka Claudex S dan Claudex Doc ---
+    if (window.Premium) {
+      const pmMsg = msgEl();
+      const on = Premium.active();
+      const stEl2 = h('b', { text: on ? (Premium.exp() ? 'Aktif sampai ' + new Date(Premium.exp()).toLocaleDateString('id-ID') : 'Aktif') : 'Free' });
+      const codeIn = h('input', { type: 'text', placeholder: 'CDX1.xxxx.xxxx', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Kode premium' });
+      bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Premium' }),
+        h('div', { class: 'crow' }, h('span', { text: 'Status' }), stEl2),
+        h('p', { class: 'cnote', text: 'Free: Claudex dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 2 akun, 3 proyek, tanpa mode hemat token). Premium: semua batas dibuka, mode hemat token, plus Claudex S dan Claudex Doc.' }),
+        ...(on ? [h('div', { class: 'cacts' }, cbtn('Hapus kode', async () => { await Premium.remove(); build(); }, 'danger'))] : [codeIn,
+          h('div', { class: 'cacts' }, cbtn('Aktifkan', async () => {
+            const r = await Premium.activate(codeIn.value);
+            if (r.ok) { say(pmMsg, 'Premium aktif.', true); setTimeout(build, 700); } else say(pmMsg, r.err || 'Gagal.');
+          }, 'alt'))]),
+        pmMsg));
+    }
+
     // --- Kode pemulihan (selalu bisa dilihat di sini) ---
     const recMsg = msgEl();
     const codeEl = h('code', { class: 'rcode' });
