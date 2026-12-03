@@ -267,6 +267,8 @@
     if (running()) { toast('Proyek sedang berjalan.'); return; }
     const fs = R().fs;
     const old = ((await fs.read(jp('In/brief.md'))) || '').trim();
+    { const L = RC.limitsFor(job.type, !!(window.Premium && Premium.active()));
+      if (L && (old ? old.length + 2 : 0) + t.length > L.maxBrief) { toast(`Brief maks ${L.maxBrief} karakter di Claudex Free (sekarang ${(old ? old.length + 2 : 0) + t.length}). Persingkat atau aktifkan Premium.`, 6000); return; } }
     await fs.write(jp('In/brief.md'), old ? old + '\n\n' + t : t);
     inputEl.value = '';
     autosize();
@@ -417,8 +419,19 @@
     }
   }
 
+  // Claudex Free: batas ukuran dan jumlah lampiran. true = ditolak (pesan sudah ditampilkan).
+  async function freeBlocks(f) {
+    const L = RC.limitsFor(job && job.type, !!(window.Premium && Premium.active()));
+    if (!L) return false;
+    if (f.size > L.maxFileBytes) { toast(`"${f.name}" ${(f.size / 1048576).toFixed(1)} MB. Claudex Free maks ${Math.round(L.maxFileBytes / 1048576)} MB per file. Aktifkan Premium untuk file lebih besar.`, 6000); return true; }
+    const n = (await R().fs.list(jp('In'))).filter((x) => RC.isAttach(x.path, job.type)).length;
+    if (n >= L.maxAttach) { toast(`Claudex Free maks ${L.maxAttach} lampiran. Hapus satu dulu atau aktifkan Premium.`, 6000); return true; }
+    return false;
+  }
+
   // File biner input (jenis Shiro / Doc): disimpan apa adanya di In/ dan dilampirkan ke chat saat rencana dan tahap 1
   async function addBin(f) {
+    if (await freeBlocks(f)) return false;
     if (f.size > MAX_ZIP) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_ZIP / 1048576)} MB).`); return false; }
     const safe = (RC && RC.safePath ? RC.safePath(f.name) : f.name) || f.name.replace(/[^\w.-]/g, '_');
     try { await writeBytes(jp('In/' + safe), new Uint8Array(await f.arrayBuffer())); } catch (e) { toast(`Gagal menyimpan "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
@@ -430,6 +443,7 @@
   // Zip input: aset berat dibuang, sisanya disimpan di In/ lalu dilampirkan ke chat saat rencana dan tahap 1
   async function addZip(f) {
     const fs = R().fs;
+    if (await freeBlocks(f)) return false;
     if (f.size > MAX_ZIP) { toast(`"${f.name}" terlalu besar (maks ${Math.round(MAX_ZIP / 1048576)} MB).`); return false; }
     let u8;
     try { u8 = new Uint8Array(await f.arrayBuffer()); } catch (e) { toast(`Gagal membaca "${f.name}": ${(e && e.message) || e}`, 5000); return false; }
