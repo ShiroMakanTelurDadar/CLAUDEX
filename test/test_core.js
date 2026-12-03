@@ -32,11 +32,19 @@ assert.strictEqual(RC.skillVerdict({ state: 'skill-ok', text: 'x' }).kind, 'ok')
 assert.strictEqual(RC.skillVerdict({ state: 'loggedout' }).kind, 'loggedout'); assert.strictEqual(RC.skillVerdict({ error: 'busy' }).kind, 'busy');
 const nv = RC.skillVerdict({ state: 'fail', text: 'why:skill-no-upload url=/x' }); assert(nv.kind === 'fail' && nv.retryUrl);
 assert(!RC.skillVerdict({ state: 'fail', text: 'why:skill-error already exists' }).retryUrl);
-// ---- Jenis proyek: Shiro dan Doc ----
+// ---- Jenis proyek: ClauDex (default), ClauDex S (shiro) dan Doc ----
+assert(RC.typeInfo('default') && RC.typeInfo('default').label === 'ClauDex' && RC.typeInfo('shiro').label === 'ClauDex S' && Object.keys(RC.TYPES)[0] === 'default');
+assert(RC.isAttach('a.docx', 'default') && RC.isAttach('x.pdf', 'default') && RC.isAttach('a.py', 'default') && !RC.isAttach('a.txt', 'default') && RC.attachLimit('default') === 8);
+const dfPlan = RC.buildPlanPrompt('ubah file a.docx jadi formal', [], { maxSteps: 5, type: 'default' });
+assert(/Maksimal 5 tahap/.test(dfPlan) && /tanpa skill/.test(dfPlan) && !/shirovideo|laporan-akademik|caveman|ATURAN MODEL KARAKTER|Boleh membaca SKILL/.test(dfPlan) && /"steps"/.test(dfPlan));
 assert(RC.typeInfo('shiro') && RC.typeInfo('doc') && !RC.typeInfo('') && !RC.typeInfo('x'));
 assert(RC.isAttach('narration.mp3', 'shiro') && RC.isAttach('laporan.docx', 'doc') && RC.isAttach('laporan.docx', 'shiro') && RC.isAttach('a.docx', '') && !RC.isAttach('a.mp3', ''));
 assert(RC.isAttach('x.zip', '') && RC.attachLimit('') === RC.MAX_ATTACH && RC.attachLimit('shiro') === 10);
 const plan0 = { summary: 'ringkasan', steps: [{ id: 's1', title: 'A', instructions: 'id skill: proyek, brief', zip: 'stage_01.zip' }, { id: 's2', title: 'B', instructions: 'cek, aset, zip', zip: 'stage_02.zip' }] };
+const dfS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default' });
+assert(/^Kamu melanjutkan proyek ClauDex/.test(dfS1) && /stage_01\.zip/.test(dfS1) && !/shirovideo|laporan-akademik|caveman|Pakai skill/.test(dfS1));
+const dfS2 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[1], index: 1, progress: 'p', brief: 'b', inFiles: [], prevZip: 'stage_01.zip', hint: '', type: 'default' });
+assert(/stage_01\.zip/.test(dfS2) && /stage_02\.zip/.test(dfS2));
 const legacyPlan = RC.buildPlanPrompt('brief lama', [], { maxSteps: 5 });
 assert(/ATURAN MODEL KARAKTER/.test(legacyPlan) && !/shirovideo/.test(legacyPlan));   // proyek lama tidak berubah
 const shPlan = RC.buildPlanPrompt('video cheetah vs motor', [], { maxSteps: 8, type: 'shiro' });
