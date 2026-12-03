@@ -80,3 +80,10 @@ assert.strictEqual(RC.skillNameFromFile('laporan-akademik-v2.2.zip'), 'laporan-a
 assert.strictEqual(RC.cmpVersion('2.10', '2.9'), 1); assert.strictEqual(RC.cmpVersion('2.1', '2.2'), -1);
 assert.strictEqual(RC.cmpVersion('2.2', '2.2.0'), 0); assert.strictEqual(RC.cmpVersion('', '2.2'), null);
 console.log('skill version OK');
+assert(!RC.needsPremium('default') && RC.needsPremium('shiro') && RC.needsPremium('doc') && !RC.needsPremium('') && !RC.needsPremium('x'));
+// ---- Claudex Free: batas dan mode hemat token ----
+assert(RC.limitsFor('default', false) === RC.FREE_LIMITS && !RC.limitsFor('default', true) && !RC.limitsFor('shiro', false) && !RC.limitsFor('', false));
+const frS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: false });
+const prS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: true });
+assert(!/HEMAT TOKEN/.test(frS) && /HEMAT TOKEN/.test(prS));
+assert(/Maks 3 tahap/.test(RC.TYPES.default.about) && /PREMIUM/.test(RC.TYPES.shiro.about));
