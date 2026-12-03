@@ -32,7 +32,7 @@
   let pendingMark = '';       // penanda yang sedang digambar; jadi timeline setelah berhasil
   let timer = null;
   let titleEl = null, actBtn = null, moreBtn = null, barEl = null, stEl = null;
-  let msgsEl = null, inputEl = null, sendBtn = null;
+  let msgsEl = null, inputEl = null, sendBtn = null, cbarEl = null;
   let inEl = null, outEl = null, accEl = null, fileIn = null, logEl = null;
   let logText = '', logMark = '';
   let inFiles = [], outFiles = [];
@@ -217,8 +217,10 @@
     if (splitB) { const ok = !!(job && job.plan && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
     const locked = !!(job && job.plan);
     inputEl.disabled = locked;
-    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : 'kolom chat (brief proyek)';
+    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : job && job.type === 'default' ? 'kolom chat (permintaan)' : 'kolom chat (brief proyek)';
     sendBtn.disabled = locked;
+    // Jenis Doc memakai template, jadi kolom ketik dan tombol kirim (➤) disembunyikan
+    { const hide = !!(job && job.type === 'doc'); if (cbarEl && (cbarEl.style.display === 'none') !== hide) cbarEl.style.display = hide ? 'none' : ''; }
     const total = job && job.plan ? job.plan.steps.length : 0;
     const done = job && job.plan ? job.plan.steps.filter((s) => (job.steps[s.id] || {}).status === 'done').length : 0;
     { const w = `${total ? Math.round((done / total) * 100) : 0}%`; if (barEl.firstChild.style.width !== w) barEl.firstChild.style.width = w; }
@@ -264,23 +266,6 @@
     if (job.plan) { toast('Rencana sudah dibuat, brief tidak bisa diubah lagi.'); return; }
     if (running()) { toast('Proyek sedang berjalan.'); return; }
     const fs = R().fs;
-    if (job.type === 'doc') {
-      // Jenis Doc: teks di kolom chat masuk ke kolom "Tambahan" template, brief disusun ulang dari template
-      await flushForm();
-      const cur = (await R().loadJob(curName)) || job;
-      const form = RC.normDocForm(cur.form);
-      form.tambahan = form.tambahan.trim() ? form.tambahan.trim() + '\n' + t : t;
-      cur.form = form;
-      await R().saveJob(cur);
-      await fs.write(jp('In/brief.md'), RC.buildDocBrief(form));
-      if (window.DocTpl) window.DocTpl.reset();
-      inputEl.value = '';
-      autosize();
-      syncJob();
-      await renderMsgs(true);
-      toast('Catatan masuk ke kolom Tambahan.', 4000);
-      return;
-    }
     const old = ((await fs.read(jp('In/brief.md'))) || '').trim();
     await fs.write(jp('In/brief.md'), old ? old + '\n\n' + t : t);
     inputEl.value = '';
@@ -823,7 +808,7 @@
       el('div', { class: 'cphead' }, back, titleEl, actBtn, moreBtn),
       el('div', { class: 'cpinfo' }, barEl, stEl),
       msgsEl,
-      el('div', { class: 'cbar' }, inputEl, sendBtn));
+      (cbarEl = el('div', { class: 'cbar' }, inputEl, sendBtn)));
 
     splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: async () => { if (!curName) { toast('Pilih proyek dulu.'); return; } try { await R().splitStage(curName); } catch (e) { toast('Pecah tahap gagal: ' + ((e && e.message) || e), 7000); } setTimeout(refreshAll, 300); } });
     const side = el('aside', { class: 'cside', 'aria-label': 'Panel' },
