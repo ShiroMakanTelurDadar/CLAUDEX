@@ -32,8 +32,8 @@ assert.strictEqual(RC.skillVerdict({ state: 'skill-ok', text: 'x' }).kind, 'ok')
 assert.strictEqual(RC.skillVerdict({ state: 'loggedout' }).kind, 'loggedout'); assert.strictEqual(RC.skillVerdict({ error: 'busy' }).kind, 'busy');
 const nv = RC.skillVerdict({ state: 'fail', text: 'why:skill-no-upload url=/x' }); assert(nv.kind === 'fail' && nv.retryUrl);
 assert(!RC.skillVerdict({ state: 'fail', text: 'why:skill-error already exists' }).retryUrl);
-// ---- Jenis proyek: Claudex (default), Claudex S (shiro) dan Doc ----
-assert(RC.typeInfo('default') && RC.typeInfo('default').label === 'Claudex' && RC.typeInfo('shiro').label === 'Claudex S' && Object.keys(RC.TYPES)[0] === 'default');
+// ---- Jenis proyek: Claudex (default), Claudex S (plus), Doc dan Claudex vid (shiro) ----
+assert(RC.typeInfo('default') && RC.typeInfo('default').label === 'Claudex' && RC.typeInfo('shiro').label === 'Claudex vid' && RC.typeInfo('plus').label === 'Claudex S' && Object.keys(RC.TYPES).join() === 'default,plus,doc,shiro');
 assert(RC.isAttach('a.docx', 'default') && RC.isAttach('x.pdf', 'default') && RC.isAttach('a.py', 'default') && !RC.isAttach('a.txt', 'default') && RC.attachLimit('default') === 8);
 const dfPlan = RC.buildPlanPrompt('ubah file a.docx jadi formal', [], { maxSteps: 5, type: 'default' });
 assert(/Maksimal 5 tahap/.test(dfPlan) && /tanpa skill/.test(dfPlan) && !/shirovideo|laporan-akademik|caveman|ATURAN MODEL KARAKTER|Boleh membaca SKILL/.test(dfPlan) && /"steps"/.test(dfPlan));
@@ -80,10 +80,12 @@ assert.strictEqual(RC.skillNameFromFile('laporan-akademik-v2.2.zip'), 'laporan-a
 assert.strictEqual(RC.cmpVersion('2.10', '2.9'), 1); assert.strictEqual(RC.cmpVersion('2.1', '2.2'), -1);
 assert.strictEqual(RC.cmpVersion('2.2', '2.2.0'), 0); assert.strictEqual(RC.cmpVersion('', '2.2'), null);
 console.log('skill version OK');
-assert(!RC.needsPremium('default') && RC.needsPremium('shiro') && RC.needsPremium('doc') && !RC.needsPremium('') && !RC.needsPremium('x'));
+assert(!RC.needsPremium('default') && RC.needsPremium('shiro') && RC.needsPremium('plus') && RC.needsPremium('doc') && !RC.needsPremium('') && !RC.needsPremium('x'));
 // ---- Claudex Free: batas dan mode hemat token ----
-assert(RC.limitsFor('default', false) === RC.FREE_LIMITS && !RC.limitsFor('default', true) && !RC.limitsFor('shiro', false) && !RC.limitsFor('', false));
+assert(RC.limitsFor('default', false) === RC.FREE_LIMITS && !RC.limitsFor('default', true) && !RC.limitsFor('shiro', false) && !RC.limitsFor('plus', false) && !RC.limitsFor('', false));
 const frS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: false });
 const prS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: true });
 assert(!/HEMAT TOKEN/.test(frS) && /HEMAT TOKEN/.test(prS));
-assert(/Maks 3 tahap/.test(RC.TYPES.default.about) && /PREMIUM/.test(RC.TYPES.shiro.about));
+assert(Object.values(RC.TYPES).every((T) => !/BATAS FREE|PREMIUM/.test(T.about) && /FUNGSI/.test(T.about)));
+const plS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'plus', saver: true });
+assert(/jenis Claudex/.test(plS) && /HEMAT TOKEN/.test(plS) && !/shirovideo|laporan-akademik|Pakai skill/.test(plS));
