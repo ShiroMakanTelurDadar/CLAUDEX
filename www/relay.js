@@ -911,14 +911,16 @@
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
-    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = video (skill shirovideo), Doc = laporan akademik (skill laporan-akademik). Wajib dipilih satu.
+    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = Claudex premium (tanpa batas), Doc = laporan akademik (skill laporan-akademik), vid = video (skill shirovideo). Deretan kartu digeser kiri-kanan. Wajib dipilih satu.
     let type = 'default';
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
+      const sl = typeEl.scrollLeft;   // jaga posisi geser waktu kartu digambar ulang
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
         type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}${premiumLocked(T.id) ? ' locked' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
         onclick: () => { if (premiumLocked(T.id)) { toast(`${T.label} khusus Premium. Masukkan kode di Control > Premium.`, 5000); return; } type = T.id; paintType(); },
       }, el('span', { class: 'rttitle', text: T.label }), el('span', { class: `rttier ${T.tier === 'premium' ? 'pro' : 'free'}`, text: T.tier === 'premium' ? (premiumLocked(T.id) ? '🔒 PREMIUM' : 'PREMIUM') : 'FREE' }), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: /^[A-Z ]+$/.test(l) ? 'rth' : 'rtp', text: l }))))));
+      typeEl.scrollLeft = sl;
     };
     paintType();
     // pool = id akun yang dicentang, urut sesuai ketukan. Awalnya semua akun yang tidak limit, urut daftar.
@@ -941,7 +943,7 @@
     const errEl = el('div', { class: 'hint2 rerr' });
     const m = modal(
       el('b', { text: 'Proyek baru' }), nameIn,
-      el('div', { class: 'hint2', text: 'Jenis proyek:' }), typeEl,
+      el('div', { class: 'hint2', text: 'Jenis proyek (geser ke kanan atau kiri):' }), typeEl,
       el('div', { class: 'hint2', text: 'Ketuk akun yang dipakai. Angka = urutan prioritas. Akun limit atau belum login dilewati.' }), poolEl, errEl,
       el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: 'Batal', onclick: () => m.remove() }),
