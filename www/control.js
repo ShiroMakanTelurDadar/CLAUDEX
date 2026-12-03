@@ -88,7 +88,7 @@
       const codeIn = h('input', { type: 'text', placeholder: 'CDX1.xxxx.xxxx', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Kode premium' });
       bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Premium' }),
         h('div', { class: 'crow' }, h('span', { text: 'Status' }), stEl2),
-        h('p', { class: 'cnote', text: 'Free: Claudex dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 2 akun, 3 proyek, tanpa mode hemat token). Premium: Claudex S (semua batas dibuka dan mode hemat token), plus Claudex Doc dan Claudex vid.' }),
+        h('p', { class: 'cnote', text: 'Free: Claudex S dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 3 akun, 3 proyek, tanpa mode hemat token). Premium: semua batas dibuka, mode hemat token, plus Claudex Doc dan Claudex vid.' }),
         ...(on ? [h('div', { class: 'cacts' }, cbtn('Hapus kode', async () => { await Premium.remove(); build(); }, 'danger'))] : [codeIn,
           h('div', { class: 'cacts' }, cbtn('Aktifkan', async () => {
             const r = await Premium.activate(codeIn.value);
