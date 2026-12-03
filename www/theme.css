@@ -1,6 +1,6 @@
 /* ===== Tema =====
    Semua warna biru/hitam di styles.css dan auth.css memakai variabel. Tiap tema cukup menimpa variabel di bawah.
-   Tema "default" memakai nilai bawaan di :root (styles.css). */
+   Tema "default" (Petronas) memakai nilai bawaan di :root (styles.css). Toska, Lite, dan Oracle menimpanya. */
 
 /* ---- Pilihan tema di Control ---- */
 .cthemes { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 2px; }
@@ -14,9 +14,54 @@
 }
 .ctheme:active i { transform: scale(.94); }
 .ctheme.on i { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(var(--sky-rgb), .22); }
+.ctheme.locked i { opacity: .55; filter: saturate(.6); }
+.ctheme.locked i::before {
+  content: "🔒"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18px; line-height: 1;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .9));
+}
+.ctheme .ctpro { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--sky-lt); opacity: .9; margin-top: -3px; }
 .ctheme.on i::after {
   content: "✓"; position: absolute; right: 3px; bottom: 1px; font-size: 13px; font-weight: 900; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
 }
+
+/* ---- Tema Toska: hitam-toska. Tanpa wallpaper di beranda dan riwayat; hanya gambar halaman login yang dipakai (dan bisa diganti) ---- */
+html[data-theme="toska"] {
+  --bg: #03080a;
+  --bg-top: #03080a;
+  --bg-end: #03080a;
+  --panel-a: #0a1a1c;
+  --panel-b: #050e10;
+  --ink-rgb: 4, 11, 12;
+  --text: #e6fffb;
+  --muted: #7fa39f;
+  --line: rgba(45, 212, 191, .18);
+  --sky: #2dd4bf;
+  --sky-lt: #99f6e4;
+  --sky-rgb: 45, 212, 191;
+  --cyan: #14b8a6;
+  --cyan-rgb: 20, 184, 166;
+  --blue: #0d9488;
+  --blue-rgb: 13, 148, 136;
+  --amber: #fbbf24;
+  --on-grad: #021412;
+  --grad: linear-gradient(135deg, #99f6e4 0%, #2dd4bf 48%, #0d9488 100%);
+  --acc-bg: linear-gradient(135deg, rgba(5, 14, 16, .94) 0%, rgba(8, 32, 33, .9) 60%, rgba(13, 75, 72, .78) 100%);
+  --a-black: #050e10;
+  --a-grad-alt: #050e10;
+}
+/* Beranda dan riwayat: latar hitam polos, tanpa gambar. Gambar halaman login (.auth-bg / .auth-media) tetap tampil. */
+html[data-theme="toska"] .bg::before,
+html[data-theme="toska"] .bg .homeimg,
+html[data-theme="toska"] .himg { display: none !important; }
+html[data-theme="toska"] .bg { background: radial-gradient(520px 340px at 12% -6%, rgba(var(--cyan-rgb), .16), transparent 65%), var(--bg); }
+html[data-theme="toska"] .acc { border-color: rgba(45, 212, 191, .34); }
+html[data-theme="toska"] .acc.waiting { border-color: rgba(251, 191, 36, .55); }
+html[data-theme="toska"] .cswitch input:checked + i { background: #14b8a6; }
+html[data-theme="toska"] .cropzoom,
+html[data-theme="toska"] .achk input { accent-color: #14b8a6; }
+html[data-theme="toska"] .tbtn.primary { box-shadow: 0 8px 20px -10px rgba(20, 184, 166, .8); }
+html[data-theme="toska"] .btn { box-shadow: 0 8px 22px -8px rgba(20, 184, 166, .6), inset 0 1px 0 rgba(255, 255, 255, .35); }
+html[data-theme="toska"] .sumbar { background: rgba(4, 11, 12, .7); border-color: rgba(45, 212, 191, .3); }
 
 /* ---- Tema Oracle: merah, kuning, hitam ---- */
 html[data-theme="oracle"] {
