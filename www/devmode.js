@@ -8,7 +8,7 @@
   const KEY = 'devFreeMode';
   const orig = window.Premium || null;   // modul lisensi asli (kalau ada)
 
-  const read = () => { try { return localStorage.getItem(KEY) === '1'; } catch (_) { return false; } };
+  const read = () => { try { return localStorage.getItem(KEY) !== '0'; } catch (_) { return true; } };   // default ON; toggle tetap bisa OFF
   let on = read();
 
   const real = () => { try { return !!(orig && orig.active && orig.active()); } catch (_) { return false; } };
