@@ -145,6 +145,16 @@ header h1 { white-space: nowrap; font-size: 21px; min-width: 0; }
   border-radius: 12px; border: 1px solid var(--line); background: rgba(var(--sky-rgb), .06); color: var(--sky);
   transition: transform .15s, background .2s;
 }
+.hright { display: flex; align-items: center; gap: 6px; justify-self: end; }
+.devbtn {
+  width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  border-radius: 12px; border: 1px solid var(--line); background: rgba(var(--sky-rgb), .06); color: var(--muted);
+  transition: transform .15s, background .2s, color .2s;
+}
+.devbtn svg { width: 17px; height: 17px; }
+.devbtn:active { transform: scale(.94); }
+.devbtn.on { color: #fbbf24; border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .14); }
+header .devbtn { height: 38px; width: 38px; }
 .ctlbtn:active { transform: scale(.94); background: rgba(var(--sky-rgb), .16); }
 .ctlbtn svg { width: 16px; height: 16px; }
 .hwho { margin-left: auto; font-size: 12px; color: var(--muted); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
