@@ -715,7 +715,7 @@ public class MainActivity extends BridgeActivity {
                     if (nm != null) nm.createNotificationChannel(new NotificationChannel(ch, "Pengecekan latar belakang", NotificationManager.IMPORTANCE_LOW));
                 }
                 Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, ch) : new Notification.Builder(this);
-                b.setContentTitle("Account Manager")
+                b.setContentTitle("Claudex")
                         .setContentText("Cek otomatis dan pancingan berjalan di latar belakang")
                         .setSmallIcon(android.R.drawable.stat_notify_sync)
                         .setOngoing(true);
@@ -1634,7 +1634,7 @@ public class MainActivity extends BridgeActivity {
                     if (nm != null) nm.createNotificationChannel(new NotificationChannel(ch, "Cek akun terjadwal", NotificationManager.IMPORTANCE_LOW));
                 }
                 Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, ch) : new Notification.Builder(this);
-                b.setContentTitle("Account Manager")
+                b.setContentTitle("Claudex")
                         .setContentText("Mengecek akun di latar belakang...")
                         .setSmallIcon(android.R.drawable.stat_notify_sync)
                         .setOngoing(true);
