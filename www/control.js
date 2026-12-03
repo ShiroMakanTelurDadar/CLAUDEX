@@ -81,9 +81,9 @@
     ));
 
     // --- Premium: kode lisensi membuka Claudex S dan Claudex Doc ---
-    if (window.Premium) {
+    if (window.Premium && Premium.licensed !== false) {
       const pmMsg = msgEl();
-      const on = Premium.active();
+      const on = (Premium.realActive || Premium.active)();   // status lisensi asli (mode dev tidak dihitung)
       const stEl2 = h('b', { text: on ? (Premium.exp() ? 'Aktif sampai ' + new Date(Premium.exp()).toLocaleDateString('id-ID') : 'Aktif') : 'Free' });
       const codeIn = h('input', { type: 'text', placeholder: 'CDX1.xxxx.xxxx', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Kode premium' });
       bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Premium' }),
