@@ -461,13 +461,14 @@
     return lines.join('\n');
   }
 
-  // ---------- Jenis proyek: Claudex (default, tanpa skill), Claudex S (id 'shiro': video, skill shirovideo) dan Claudex Doc (laporan akademik, skill laporan-akademik) ----------
+  // ---------- Jenis proyek: Claudex (default, tanpa skill, ada batas Free), Claudex S (id 'plus': Claudex versi premium, tanpa batas + hemat token), Claudex Doc (laporan akademik, skill laporan-akademik) dan Claudex vid (id 'shiro': video, skill shirovideo) ----------
   // Proyek lama tanpa job.type tetap memakai prompt umum di atas. Jenis baru memakai alur estafet yang sama (rencana -> tahap -> zip kumulatif),
   // hanya prompt, aturan tahap, dan jenis lampiran yang menyesuaikan skill.
   // Batas Claudex gratis (jenis default tanpa kode premium). Premium: tanpa batas ini + mode hemat token. Ubah angka di sini saja.
   const FREE_LIMITS = { maxSteps: 3, maxAttach: 3, maxFileBytes: 2 * 1024 * 1024, maxBrief: 3000, maxPool: 2, maxProjects: 3 };
   const limitsFor = (type, premium) => (type === 'default' && !premium ? FREE_LIMITS : null);
-  const freeText = () => `Maks ${FREE_LIMITS.maxSteps} tahap · ${FREE_LIMITS.maxAttach} lampiran · ${Math.round(FREE_LIMITS.maxFileBytes / 1048576)} MB per file · brief ${FREE_LIMITS.maxBrief} karakter · ${FREE_LIMITS.maxPool} akun · ${FREE_LIMITS.maxProjects} proyek. Tanpa mode hemat token, jatah akun lebih cepat habis.`;
+  // Jenis berbasis Claudex biasa (tanpa skill): default dan plus memakai prompt dan aturan tahap yang sama
+  const isBase = (t) => t === 'default' || t === 'plus';
 
   const TYPES = {
     default: {
@@ -476,25 +477,19 @@
         'Tulis permintaan di kolom chat, lampirkan file bila perlu. Hasil: zip berisi file hasil kerja.',
         'FUNGSI',
         'Estafet akun biasa tanpa skill apa pun. Pekerjaan dibagi tahap; kalau satu akun kena limit, pindah ke akun berikutnya sampai selesai. Cocok untuk mengubah file, menulis, atau kode umum.',
-        'BATAS FREE',
-        freeText(),
-        'PREMIUM',
-        'Semua batas dibuka dan mode hemat token menyala.',
       ].join('\n'),
-      hint: 'Tulis permintaan di kolom chat (mis. file apa yang diubah dan bagaimana). Lampirkan file lewat Input file. Versi Free punya batas (lihat jenis proyek di Proyek baru).',
+      hint: 'Tulis permintaan di kolom chat (mis. file apa yang diubah dan bagaimana). Lampirkan file lewat Input file.',
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|csv|json|xml|html?|css|jsx?|tsx?|py|java|kt|c|cpp|h|go|rs|php|rb|sql|sh|ya?ml|png|jpe?g|webp)$/i, attachMax: 8,
     },
-    shiro: {
-      id: 'shiro', tier: 'premium', label: 'Claudex S', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
+    plus: {
+      id: 'plus', tier: 'premium', label: 'Claudex S', sub: 'Claudex versi lengkap, tanpa batas', skill: '',
       about: [
-        'Tulis topik video, lampirkan aset. Hasil: naskah, narasi, dan proyek Remotion (zip).',
+        'Tulis permintaan di kolom chat, lampirkan file bila perlu. Hasil: zip berisi file hasil kerja.',
         'FUNGSI',
-        'Membuat video penjelasan singkat dengan resolusi 9:16 menggunakan model 3D, Subtitle, dan SFX. Diperlukan perangkat komputer untuk merender video.',
-        'PREMIUM',
-        'Skill khusus, tahap sampai 30, file besar, banyak akun, mode hemat token.',
+        'Claudex versi lengkap untuk pekerjaan besar: estafet akun biasa tanpa skill, tahap sampai 30, lampiran dan file lebih besar, lebih banyak akun dan proyek, dengan mode hemat token supaya jatah akun lebih awet.',
       ].join('\n'),
-      hint: 'Tulis deskripsi video di kolom chat (topik "A vs B", sudut pandang, permintaan khusus). Lampirkan zip aset, mp3, srt, atau checkpoint lewat Input file.',
-      attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
+      hint: 'Tulis permintaan di kolom chat (mis. file apa yang diubah dan bagaimana). Lampirkan file lewat Input file.',
+      attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|csv|json|xml|html?|css|jsx?|tsx?|py|java|kt|c|cpp|h|go|rs|php|rb|sql|sh|ya?ml|png|jpe?g|webp)$/i, attachMax: 8,
     },
     doc: {
       id: 'doc', tier: 'premium', label: 'Claudex Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
@@ -502,11 +497,19 @@
         'Isi template (judul, referensi, bagian, font, margin). Hasil: zip berisi laporan.docx.',
         'FUNGSI',
         'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka. Pilih satu: parafrase/ubah judul lampiran, laporan baru, atau makalah baru.',
-        'PREMIUM',
-        'Skill khusus, template lengkap, tahap sampai 30, file besar, mode hemat token.',
       ].join('\n'),
       hint: 'Isi template di bawah, lampirkan file pendukung lewat Input file, lalu ketuk ▶.',
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|png|jpe?g|webp)$/i, attachMax: 6,
+    },
+    shiro: {
+      id: 'shiro', tier: 'premium', label: 'Claudex vid', sub: 'Video explainer sains 9:16 (skill shirovideo)', skill: 'shirovideo',
+      about: [
+        'Tulis topik video, lampirkan aset. Hasil: naskah, narasi, dan proyek Remotion (zip).',
+        'FUNGSI',
+        'Membuat video penjelasan singkat dengan resolusi 9:16 menggunakan model 3D, Subtitle, dan SFX. Diperlukan perangkat komputer untuk merender video.',
+      ].join('\n'),
+      hint: 'Tulis deskripsi video di kolom chat (topik "A vs B", sudut pandang, permintaan khusus). Lampirkan zip aset, mp3, srt, atau checkpoint lewat Input file.',
+      attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
     },
   };
   const typeInfo = (t) => TYPES[t] || null;
@@ -557,15 +560,15 @@
   ].join('\n');
   // Mode hemat token: hanya untuk Claudex yang premium (versi Free tidak menyalakannya)
   const DEFAULT_SAVER = 'HEMAT TOKEN: balasan chat singkat, tanpa pembuka, tanpa penutup, tanpa rangkuman ulang, tanpa penjelasan panjang. Isi file tetap lengkap dan normal. Kerjakan langsung, jangan mengulang pemeriksaan yang tidak perlu.';
-  const typedRules = (t) => (t === 'default' ? DEFAULT_RULES : t === 'shiro' ? SHIRO_RULES : DOC_RULES);
-  const typedAuto = (t, saver) => (t === 'default' ? (saver ? DEFAULT_AUTO + '\n' + DEFAULT_SAVER : DEFAULT_AUTO) : TYPED_AUTO);
+  const typedRules = (t) => (isBase(t) ? DEFAULT_RULES : t === 'shiro' ? SHIRO_RULES : DOC_RULES);
+  const typedAuto = (t, saver) => (isBase(t) ? (saver ? DEFAULT_AUTO + '\n' + DEFAULT_SAVER : DEFAULT_AUTO) : TYPED_AUTO);
 
   function typedPlanPrompt(brief, inFiles, o) {
     const T = TYPES[o.type];
     const max = clampSteps(o.maxSteps || MAX_STEPS);
     const b = String(brief || '').trim().slice(0, BRIEF_MAX);
     const files = (inFiles || []).map((f) => `### ${f.path}\n${f.content}`).join('\n\n');
-    const syarat = o.type === 'default' ? [
+    const syarat = isBase(o.type) ? [
       `- Maksimal ${max} tahap. Sesuaikan dengan ukuran pekerjaan: permintaan kecil (mis. mengubah satu file) cukup 1 sampai 3 tahap, jangan dipecah berlebihan.`,
       '- Tiap tahap kecil: satu chat pendek. Pekerjaan besar dibagi per bagian atau per file, urut dari yang paling dasar.',
       '- Tahap pertama membaca lampiran dan permintaan, lalu mengerjakan bagian awal. Tahap terakhir memastikan semua hasil akhir lengkap di folder kerja dan menulis CATATAN.md berisi ringkasan perubahan.',
@@ -612,7 +615,7 @@
   }
 
   function typedStageRules(t, zip, prevZip, last) {
-    if (t === 'default') {
+    if (isBase(t)) {
       return [
         'ATURAN TAHAP (wajib, jenis Claudex):',
         '- Ruang kerja: /home/claude/kerja. Semua file hasil kerja ada di folder itu.',
