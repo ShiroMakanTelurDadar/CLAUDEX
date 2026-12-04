@@ -248,8 +248,6 @@
         el('button', { type: 'button', class: 'btn-g rb', text: '🗑 Hapus', onclick: async () => { m.remove(); const n = curName; await r.deleteProject(n); const still = (r.getJobs() || []).some((j) => j.name === n); if (!still) closeChat(false); } }),
       )] : []),
       el('div', { class: 'rbtns' },
-        el('button', { type: 'button', class: 'btn-g rb', text: '🔬 Uji chat', onclick: () => { m.remove(); r.dumpForm(); } }),
-        el('button', { type: 'button', class: 'btn-g rb', text: '🧪 Uji file', onclick: () => { m.remove(); r.transferForm(); } }),
         el('button', { type: 'button', class: 'btn-g rb', text: '⚙ Pengaturan', onclick: () => { m.remove(); r.settingsForm(); } }),
         el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => m.remove() }),
       ),
@@ -734,7 +732,7 @@
     if (!t || !t.closest) return false;
     if (t.closest('input, textarea, select, .cmcode, .cpcode, .cropview')) return true;
     if (document.getElementById('auth')) return true;                         // layar login
-    if (document.querySelector('.rmodal, .rdrawer.open, .hdrawer.open, .rbackdrop.show, .cbackdrop.show')) return true;   // jendela / slide lain terbuka
+    if (document.querySelector('.rmodal, .rdrawer.open, .hdrawer.open, .rbackdrop.show, .cbackdrop.show, .cside.open')) return true;   // jendela / slide lain terbuka
     return false;
   }
 
@@ -818,24 +816,29 @@
         return s;
       })());
 
+    // Panel file dan akun: laci dari kanan, tertutup secara bawaan supaya halaman chat bersih
+    function openSide() { side.classList.add('open'); sideBd.classList.add('open'); }
+    function closeSide() { side.classList.remove('open'); sideBd.classList.remove('open'); }
+    const panelBtn = el('button', { type: 'button', class: 'cnew cpanelbtn', text: '☰', 'aria-label': 'Buka panel file dan akun', onclick: openSide });
     const chatCol = el('section', { class: 'cchat', 'aria-label': 'Estafet' },
-      el('div', { class: 'cphead' }, back, titleEl, actBtn, moreBtn),
+      el('div', { class: 'cphead' }, back, titleEl, actBtn, panelBtn, moreBtn),
       el('div', { class: 'cpinfo' }, barEl, stEl),
       msgsEl,
       (cbarEl = el('div', { class: 'cbar' }, inputEl, sendBtn)));
 
     splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: async () => { if (!curName) { toast('Pilih proyek dulu.'); return; } try { await R().splitStage(curName); } catch (e) { toast('Pecah tahap gagal: ' + ((e && e.message) || e), 7000); } setTimeout(refreshAll, 300); } });
+    const sideBd = el('div', { class: 'cdbd', onclick: closeSide });
     const side = el('aside', { class: 'cside', 'aria-label': 'Panel' },
+      el('div', { class: 'cdhead' }, el('b', { text: 'File dan akun' }), el('button', { type: 'button', class: 'cfbtn', text: '✕', 'aria-label': 'Tutup panel', onclick: closeSide })),
       checkB, baitB, splitB,
       el('div', { class: 'cpanel' },
         el('div', { class: 'cptitle' }, el('span', { text: 'Input file' }), el('button', { type: 'button', class: 'cfbtn add', text: '＋', 'aria-label': 'Tambah file input', onclick: () => { if (!curName) toast('Buat atau pilih proyek dulu.'); else fileIn.click(); } })),
         inEl),
       el('div', { class: 'cpanel' }, el('div', { class: 'cptitle' }, el('span', { text: 'Output file' })), outEl),
       el('div', { class: 'cpanel' }, el('div', { class: 'cptitle' }, el('span', { text: 'List akun' })), accEl),
-      el('div', { class: 'cpanel' }, el('div', { class: 'cptitle' }, el('span', { text: 'Log proyek' }), el('button', { type: 'button', class: 'cfbtn add', text: '📋', 'aria-label': 'Salin log', onclick: copyLog })), logEl),
       fileIn);
 
-    page = el('div', { class: 'chatpage cpchat', role: 'dialog', 'aria-label': 'Halaman chat proyek' }, chatCol, side);
+    page = el('div', { class: 'chatpage cpchat', role: 'dialog', 'aria-label': 'Halaman chat proyek' }, chatCol, sideBd, side);
     document.body.append(page);
   }
 
