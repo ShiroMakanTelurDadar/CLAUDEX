@@ -80,19 +80,27 @@
       accMsg,
     ));
 
-    // --- Premium: kode lisensi membuka Claudex S, Claudex Doc dan Claudex vid ---
+    // --- Premium: satu kode per pengguna. Paket yang dibeli (langganan per fitur, VIP, tambahan akun) tampil di sini ---
     if (window.Premium && Premium.licensed !== false) {
       const pmMsg = msgEl();
       const on = (Premium.realActive || Premium.active)();   // status lisensi asli (mode dev tidak dihitung)
-      const stEl2 = h('b', { text: on ? (Premium.exp() ? 'Aktif sampai ' + new Date(Premium.exp()).toLocaleDateString('id-ID') : 'Aktif') : 'Free' });
+      const hasCode = Premium.hasCode ? Premium.hasCode() : on;
+      const lines = Premium.summary ? Premium.summary() : [];
+      const stEl2 = h('b', { text: on ? 'Aktif' : 'Free' });
       const codeIn = h('input', { type: 'text', placeholder: 'CDX1.xxxx.xxxx', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Kode premium' });
       bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Premium' }),
         h('div', { class: 'crow' }, h('span', { text: 'Status' }), stEl2),
-        h('p', { class: 'cnote', text: 'Free: Claudex S dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 3 akun, 3 proyek, tanpa mode hemat token). Premium: semua batas dibuka, mode hemat token, plus Claudex Doc dan Claudex vid.' }),
-        ...(on ? [h('div', { class: 'cacts' }, cbtn('Hapus kode', async () => { await Premium.remove(); build(); }, 'danger'))] : [codeIn,
+        ...lines.map((t) => h('div', { class: 'crow' }, h('span', { text: t }))),
+        h('p', { class: 'cnote', text: 'Free: Claudex S dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 3 akun, 3 proyek, tanpa mode hemat token). Paket dibeli per fitur: Claudex (chat) membuka batas Free, Claudex Doc dan Claudex vid membuka jenisnya masing-masing, Tambahan akun menambah 3 akun. VIP membuka semua fitur (termasuk fitur baru) dan 9 akun. Paket apa pun juga membuka tema. Satu kode berlaku untuk semua pembelianmu; setelah membeli lagi, ketuk Segarkan.' }),
+        ...(hasCode ? [h('div', { class: 'cacts' },
+          cbtn('Segarkan', async () => {
+            const r = await Premium.refresh();
+            if (r.ok) { say(pmMsg, 'Paket diperbarui.', true); setTimeout(build, 600); } else say(pmMsg, r.err || 'Gagal.');
+          }, 'alt'),
+          cbtn('Hapus kode', async () => { await Premium.remove(); build(); }, 'danger'))] : [codeIn,
           h('div', { class: 'cacts' }, cbtn('Aktifkan', async () => {
             const r = await Premium.activate(codeIn.value);
-            if (r.ok) { say(pmMsg, 'Premium aktif.', true); setTimeout(build, 700); } else say(pmMsg, r.err || 'Gagal.');
+            if (r.ok) { say(pmMsg, 'Kode aktif.', true); setTimeout(build, 700); } else say(pmMsg, r.err || 'Gagal.');
           }, 'alt'))]),
         pmMsg));
     }
