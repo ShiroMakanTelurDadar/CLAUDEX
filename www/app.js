@@ -13,13 +13,14 @@ const P = Cap.Plugins || {};
 const native = !!(Cap.isNativePlatform && Cap.isNativePlatform());
 
 let accounts = [];
-// Batas jumlah akun di aplikasi: versi Free maksimal RelayCore.FREE_LIMITS.maxAccounts (3). Premium aktif (atau mode dev) = tanpa batas.
+// Batas jumlah akun di aplikasi: Free = RelayCore.FREE_LIMITS.maxAccounts (3) + akun tambahan dari paket (Tambahan akun +3 per paket, VIP +6). Mode dev = tanpa batas.
 // Akun yang sudah ada tidak dihapus kalau melebihi batas, hanya penambahan akun baru yang ditolak.
 const accountCap = () => {
-  const L = window.RelayCore && RelayCore.limitsFor('default', !!(window.Premium && Premium.active()));
-  return L && L.maxAccounts ? L.maxAccounts : Infinity;
+  const base = (window.RelayCore && RelayCore.FREE_LIMITS && RelayCore.FREE_LIMITS.maxAccounts) || 3;
+  const extra = (window.Premium && Premium.extraAccounts) ? Premium.extraAccounts() : 0;
+  return base + extra;
 };
-const capMsg = () => `Versi Free maksimal ${accountCap()} akun. Aktifkan Premium di Control > Premium untuk menambah lebih banyak.`;
+const capMsg = () => `Batas ${accountCap()} akun. Beli paket Tambahan akun atau VIP lalu masukkan kodenya di Control > Premium untuk menambah.`;
 
 const openIds = new Set();   // akun yang panel detailnya terbuka
 const cards = new Map();     // id akun -> elemen kartu
