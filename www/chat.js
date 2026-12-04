@@ -265,7 +265,7 @@
     if (running()) { toast('Proyek sedang berjalan.'); return; }
     const fs = R().fs;
     const old = ((await fs.read(jp('In/brief.md'))) || '').trim();
-    { const L = RC.limitsFor(job.type, !!(window.Premium && Premium.active()));
+    { const L = RC.limitsFor(job.type, !!(window.Premium && Premium.has && Premium.has('chat')));
       if (L && (old ? old.length + 2 : 0) + t.length > L.maxBrief) { toast(`Brief maks ${L.maxBrief} karakter di Claudex Free (sekarang ${(old ? old.length + 2 : 0) + t.length}). Persingkat atau aktifkan Premium.`, 6000); return; } }
     await fs.write(jp('In/brief.md'), old ? old + '\n\n' + t : t);
     inputEl.value = '';
@@ -419,7 +419,7 @@
 
   // Claudex Free: batas ukuran dan jumlah lampiran. true = ditolak (pesan sudah ditampilkan).
   async function freeBlocks(f) {
-    const L = RC.limitsFor(job && job.type, !!(window.Premium && Premium.active()));
+    const L = RC.limitsFor(job && job.type, !!(window.Premium && Premium.has && Premium.has('chat')));
     if (!L) return false;
     if (f.size > L.maxFileBytes) { toast(`"${f.name}" ${(f.size / 1048576).toFixed(1)} MB. Claudex Free maks ${Math.round(L.maxFileBytes / 1048576)} MB per file. Aktifkan Premium untuk file lebih besar.`, 6000); return true; }
     const n = (await R().fs.list(jp('In'))).filter((x) => RC.isAttach(x.path, job.type)).length;
