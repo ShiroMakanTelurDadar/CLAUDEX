@@ -18,6 +18,12 @@
     realActive: real,                                  // status lisensi asli, tanpa mode dev
     licensed: !!orig,                                  // false = tidak ada modul lisensi, jadi panel kode di Control disembunyikan
     exp: () => (orig && orig.exp ? orig.exp() : null),
+    has: (f) => on || !!(orig && orig.has && orig.has(f)),                         // mode dev: semua fitur terbuka
+    vip: () => on || !!(orig && orig.vip && orig.vip()),
+    extraAccounts: () => (on ? Infinity : (orig && orig.extraAccounts ? orig.extraAccounts() : 0)),   // mode dev: akun tanpa batas
+    summary: () => (orig && orig.summary ? orig.summary() : []),
+    hasCode: () => !!(orig && orig.hasCode && orig.hasCode()),
+    refresh: () => (orig && orig.refresh ? orig.refresh() : Promise.resolve({ ok: false, err: 'Modul premium tidak tersedia.' })),
     activate: (c) => (orig && orig.activate ? orig.activate(c) : Promise.resolve({ ok: false, err: 'Modul premium tidak tersedia.' })),
     remove: () => (orig && orig.remove ? orig.remove() : Promise.resolve()),
     dev: () => on,
