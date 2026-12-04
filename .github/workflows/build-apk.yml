@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -95,9 +97,10 @@ jobs:
           keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner|SHA256"
           echo "Kalau SHA256 di atas SAMA dengan build sebelumnya, APK ini bisa menimpa yang lama."
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ClaudeAccountManager-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 3
+      - name: Publish APK ke Release (tidak kena kuota artifact)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk ClaudeAccountManager.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest ClaudeAccountManager.apk --title "APK terbaru" --notes "Build ${{ github.run_number }}" --target ${{ github.sha }}
