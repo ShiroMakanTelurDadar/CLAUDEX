@@ -175,7 +175,7 @@
   function hintFor(job) { return job.type === 'default' && limitsOf(job) ? '' : RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
   // Batas Claudex Free (null = tanpa batas: jenis lain, proyek lama, atau premium aktif)
-  const isPro = () => !!(window.Premium && Premium.active());
+  const isPro = () => !!(window.Premium && Premium.has && Premium.has('chat'));   // batas Free jenis Claudex S dicabut oleh paket Claudex (chat) atau VIP
   const limitsOf = (job) => RC.limitsFor(job && job.type, isPro());
   const maxStagesFor = (job) => { const L = limitsOf(job); return L ? Math.min(maxStages(), L.maxSteps) : maxStages(); };
   async function promptFor(job, cur) {
@@ -257,7 +257,7 @@
     if (running) { toast('Ada proyek lain yang sedang berjalan.'); return; }
     const G = g();
     if (!ready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
-    { const j0 = await loadJob(name); if (j0 && premiumLocked(j0.type)) { toast('Proyek ini memakai jenis Premium. Aktifkan kode di Control > Premium.', 6000); return; } }
+    { const j0 = await loadJob(name); if (j0 && premiumLocked(j0.type)) { toast('Proyek ini memakai jenis yang belum ada di paketmu. Beli paketnya atau VIP, lalu aktifkan kode di Control > Premium.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && !String((j0.form && j0.form.judul) || '').trim()) { toast('Isi judul laporan di template dulu.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan) { const b0 = await fs.read(jp(name, 'In/brief.md')); if (!b0 || b0.trim().length < 20) { toast('Tulis brief proyek di kolom chat dulu (minimal 20 karakter).', 6000); return; } } }
     if (typeof checking !== 'undefined' && (checking || (typeof resumeBusy !== 'undefined' && resumeBusy))) { toast('Tunggu pengecekan akun selesai dulu.'); return; }
@@ -912,7 +912,9 @@
   // Akun dipilih dengan mengetuk gelembungnya. Angka di gelembung = urutan prioritas = urutan ketukan.
   // onCreated(nama) dipanggil setelah proyek dibuat.
   // Jenis premium terkunci kalau kode premium belum aktif
-  const premiumLocked = (t) => RC.needsPremium(t) && !(window.Premium && Premium.active());
+  // Jenis premium terbuka kalau fiturnya dibeli (doc = Claudex Doc, shiro = fitur 'vid') atau VIP. Jenis baru di masa depan otomatis terbuka untuk VIP.
+  const featOf = (t) => (t === 'shiro' ? 'vid' : t);
+  const premiumLocked = (t) => RC.needsPremium(t) && !(window.Premium && Premium.has && Premium.has(featOf(t)));
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
@@ -923,7 +925,7 @@
       const sl = typeEl.scrollLeft;   // jaga posisi geser waktu kartu digambar ulang
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
         type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}${premiumLocked(T.id) ? ' locked' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
-        onclick: () => { if (premiumLocked(T.id)) { toast(`${T.label} khusus Premium. Masukkan kode di Control > Premium.`, 5000); return; } type = T.id; paintType(); },
+        onclick: () => { if (premiumLocked(T.id)) { toast(`${T.label} belum ada di paketmu. Beli paketnya atau VIP, lalu masukkan kode di Control > Premium.`, 5000); return; } type = T.id; paintType(); },
       }, el('span', { class: 'rttitle', text: T.label }), (T.tier === 'premium' ? el('img', { class: 'pbadge', src: 'assets/premium-badge.png', alt: 'Premium', title: 'Fitur Premium', draggable: 'false' }) : el('span', { class: 'rttier free', text: 'FREE' })), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: /^[A-Z ]+$/.test(l) ? 'rth' : 'rtp', text: l }))))));
       typeEl.scrollLeft = sl;
     };
