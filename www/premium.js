@@ -7,7 +7,7 @@
 
   // ISI DUA BARIS INI. Alamat Worker, dan isi halaman <alamat Worker>/pubkey (satu baris teks).
   const API = 'https://floral-pine-11d4claudex-api.shirojustneko00.workers.dev';
-  const PUBKEY = 'BGRG5yu82tkAC4HDvZGw+bhxhK2LglRGQ0gT1SpTDAl2DBp/snhK3Afj9Cpx/h6Dwd0mCaE2Mj3LqZY+mJdxUJU=';
+  const PUBKEY = 'ISI_DENGAN_ISI_HALAMAN_/pubkey';
 
   const K_CODE = 'cdx_code', K_TOKEN = 'cdx_token', K_DEV = 'cdx_dev';
   const RECHECK_MS = 6 * 3600 * 1000;   // cek ulang ke server paling cepat tiap 6 jam
