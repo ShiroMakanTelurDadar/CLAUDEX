@@ -182,3 +182,42 @@ body:has(#modal, #auth, .rmodal, .rdrawer.open, .hdrawer.open, .rbackdrop.show, 
 .dtmode.on { background: var(--grad); color: var(--on-grad); border-color: transparent; }
 .dtmode.on::before { content: "✓ "; }
 .dtbox[hidden] { display: none; }
+
+/* ===== Tampilan minimalis halaman chat (menimpa gaya di atas) ===== */
+.chatpage { grid-template-columns: minmax(0, 1fr); gap: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.chatpage .cchat { border: 0; border-radius: 0; background: transparent; }
+.cphead { gap: 4px; padding: 8px 8px 6px; border-bottom: 0; }
+.cback, .cnew, .cpact { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--sky-lt); font-size: 18px; display: grid; place-items: center; }
+.cback { border: 0; }
+.cback:active, .cnew:active { background: rgba(var(--sky-rgb), .12); }
+.cpact { background: rgba(var(--sky-rgb), .14); font-size: 14px; }
+.cpact.stop { background: rgba(248, 113, 113, .18); color: #f87171; }
+.cptit { font-size: 15px; }
+/* Progres: garis tipis, teks status kecil */
+.cpinfo { padding: 0 14px 6px; border-bottom: 1px solid var(--line); }
+.cpbar { height: 2px; margin-bottom: 4px; }
+.cpstat { font-size: 11px; }
+/* Pesan: lebih lapang, tanpa garis tebal */
+.cpmsgs { gap: 10px; padding: 12px 14px; }
+.cpmsg { font-size: 14.5px; }
+.cpmsg.ai { background: rgba(var(--ink-rgb), .45); border: 0; }
+.cpmsg.user { box-shadow: none; }
+.cpmsg.sys { border: 0; }
+/* Kolom ketik: satu baris bulat */
+.cbar { border-top: 0; padding: 8px 10px 10px; align-items: center; }
+.cinput { border: 0; border-radius: 20px; padding: 10px 14px; background: rgba(var(--ink-rgb), .55); }
+.csend { border-radius: 50%; width: 38px; height: 38px; padding: 0; }
+/* Panel file dan akun: laci dari kanan */
+.cdbd { position: absolute; inset: 0; z-index: 39; background: rgba(0, 0, 0, .5); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.cdbd.open { opacity: 1; pointer-events: auto; }
+.cside {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 40; width: min(300px, 84vw); padding: calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg, #04070c); border-left: 1px solid var(--line); transform: translateX(100%); visibility: hidden; transition: transform .25s var(--ease), visibility 0s linear .25s;
+}
+.cside.open { transform: none; visibility: visible; transition: transform .25s var(--ease), visibility 0s; }
+.cdhead { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; font-size: 14px; }
+.cpanel { border: 0; background: transparent; border-radius: 0; }
+.cptitle { border-bottom: 1px solid var(--line); padding: 5px 2px; }
+.cflist { max-height: 26vh; }
+/* Tombol Pecah tahap: tanpa animasi detak */
+.splitbeat.on { animation: none; box-shadow: none; }
