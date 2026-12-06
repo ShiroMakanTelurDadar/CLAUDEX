@@ -173,5 +173,82 @@
     };
   }
 
-  window.SkillPush = { open, installOne, saveFile };
+  // ---------- Pasang otomatis skill dari paket yang dibeli ----------
+  // Premium.skillList() menentukan skill apa yang berhak dipasang, Premium.skillFile() mengunduh filenya dari server.
+  // Hanya akun yang belum punya skill itu (atau versinya lebih lama) yang dikerjakan, jadi aman diulang, termasuk setelah menambah akun.
+  // opt.onStart dipanggil tepat sebelum jendela progres muncul (mis. menutup menu Control). opt.quiet: tidak melapor kalau tidak ada yang perlu dipasang.
+  // Mengembalikan { started, ok, msg }. Pemanggil yang menampilkan msg.
+  async function auto(opt) {
+    opt = opt || {};
+    const P = window.Premium;
+    const info = (msg, hard) => ({ started: false, ok: false, msg: opt.quiet && !hard ? '' : msg });
+    if (!P || !P.skillList) return info('Modul premium tidak tersedia.');
+    if (busy) return info('Pemasangan skill sedang berjalan.', true);
+    if (!ready()) return info('Pemasangan skill otomatis butuh APK terbaru.');
+    if (!accounts.length) return info('Tambahkan akun dulu, lalu ketuk Pasang skill.');
+    const L = await P.skillList();
+    if (!L.ok) return info(L.err || 'Gagal membaca daftar skill.', !L.unsupported);
+    // Akun yang masih perlu dikerjakan untuk tiap skill (belum tercatat terpasang, atau versinya lebih lama)
+    const todo = [];
+    for (const s of L.skills) {
+      const name = RC.skillNameFromFile(s.file) || s.name;
+      const ver = RC.skillVersionFromFile(s.file);
+      const e = readLog()[name];
+      const list = [];
+      for (const a of accounts) {
+        if (a.check && a.check.state === 'loggedout') continue;
+        const upd = needsUpdate(name, a.name, ver);
+        if (!(e && e.accounts.includes(a.name)) || upd) list.push({ a, upd });
+      }
+      if (list.length) todo.push({ s, name, ver, list });
+    }
+    if (!todo.length) return info(L.skills.length ? 'Semua skill sudah terpasang di akun yang sudah login.' : 'Paketmu tidak memuat skill.');
+    if (typeof checking !== 'undefined' && checking) return info('Sedang mengecek akun. Coba lagi sebentar lagi.', true);
+    if (R().isRunning && R().isRunning()) return info('Ada proyek estafet yang berjalan. Ketuk Pasang skill di Control > Premium setelah selesai.', true);
+
+    const lines = [];
+    const outEl = el('pre', { class: 'rlog', text: 'Menyiapkan...' });
+    const closeB = el('button', { type: 'button', class: 'btn-g rb', text: 'Batal' });
+    const m = R().modal(
+      el('b', { class: 'stitle', text: '🧩 Memasang skill dari paketmu' }),
+      el('div', { class: 'hint2', text: 'Tiap akun dibuka di sesi tersembunyi, jadi butuh beberapa menit per akun. Jangan tutup aplikasi sampai selesai. Akun yang belum login dilewati.' }),
+      outEl, el('div', { class: 'rbtns' }, closeB),
+    );
+    if (opt.onStart) { try { opt.onStart(); } catch (_) { /* abaikan */ } }
+    const show = () => { outEl.textContent = lines.join('\n'); };
+    busy = true; cancelReq = false; checking = true;
+    let fails = 0, done = 0;
+    closeB.onclick = () => {
+      if (busy) { cancelReq = true; closeB.textContent = 'Membatalkan...'; try { const G = g(); G && G.cancelCheck && G.cancelCheck(); } catch (_) { /* abaikan */ } return; }
+      m.remove();
+    };
+    try {
+      outer: for (const t of todo) {
+        if (cancelReq) break;
+        lines.push(`${t.name}${t.ver ? ' v' + t.ver : ''}: mengunduh...`); show();
+        const r = await P.skillFile(t.s.name);
+        if (!r.ok) { lines[lines.length - 1] = `${t.name}: gagal mengunduh (${r.err})`; fails += t.list.length; show(); continue; }
+        lines[lines.length - 1] = `${t.name}${t.ver ? ' v' + t.ver : ''}: terunduh`;
+        const saved = await saveFile(new File([r.bytes], r.file, { type: 'application/octet-stream' }));
+        let allOk = true;
+        for (let i = 0; i < t.list.length; i++) {
+          if (cancelReq) { allOk = false; break; }
+          const { a, upd } = t.list[i];
+          lines.push(`  (${i + 1}/${t.list.length}) ${shortName(a.name)} ...`); show();
+          const res = await installOne(a, saved, t.name, true, upd);
+          lines[lines.length - 1] = `  (${i + 1}/${t.list.length}) ${shortName(a.name)}: ${res.label}${res.detail ? ' · ' + res.detail : ''}`;
+          if (res.ok) { noteInstall(t.name, a.name, t.ver); done++; } else { allOk = false; fails++; if (res.cards) lines.push('     ' + String(res.cards).slice(0, 200)); }
+          show();
+          if (res.kind === 'busy') { lines.push('Sesi tersembunyi sedang dipakai. Berhenti.'); allOk = false; await R().fs.del(saved.path).catch(() => {}); break outer; }
+        }
+        if (allOk) await R().fs.del(saved.path).catch(() => {});   // file sementara dihapus kalau semua akun beres
+        else lines.push('  File disimpan sementara. Ketuk Pasang skill lagi untuk mengulang akun yang gagal.');
+      }
+      lines.push('', cancelReq ? 'Dibatalkan.' : fails ? `Selesai: ${done} terpasang, ${fails} gagal. Ketuk Pasang skill di Control > Premium untuk mengulang.` : `Selesai: ${done} pemasangan berhasil.`);
+      show();
+    } finally { busy = false; checking = false; closeB.textContent = 'Tutup'; }
+    return { started: true, ok: !fails && !cancelReq, msg: '' };
+  }
+
+  window.SkillPush = { open, auto, installOne, saveFile };
 })();
