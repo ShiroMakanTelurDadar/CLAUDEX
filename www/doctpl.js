@@ -1,7 +1,8 @@
 // Template brief untuk proyek jenis "Doc" (skill laporan-akademik). Hanya tampilan: pilihan pengguna disimpan oleh chat.js
 // (job.form di job.json, dan In/brief.md disusun ulang oleh RelayCore.buildDocBrief). Tampil di kolom chat selama rencana belum dibuat.
-//   Judul, jumlah + ketentuan referensi, tiga mode (pilih salah satu: parafrase/ubah judul lampiran, laporan baru, makalah baru),
+//   Judul, jumlah + ketentuan referensi, empat mode (pilih salah satu: parafrase/ubah judul lampiran, laporan baru, makalah baru, sesuaikan dengan format lampiran),
 //   daftar bagian (centang; makalah memakai daftar BAB sendiri sesuai contoh makalah), ukuran font, font, margin, tambahan.
+//   Mode "Sesuaikan dengan format lampiran" tanpa judul, referensi, dan daftar bagian: hanya ukuran font, font, margin (kosong = biarkan seperti di lampiran) dan penjelasan tambahan (prioritas utama).
 (function () {
   'use strict';
   const RC = window.RelayCore;
@@ -41,6 +42,14 @@
       sync.push(() => { s.value = String(f[key]); });
       return s;
     };
+    // Ukuran font mode format: 0 = biarkan seperti di lampiran
+    const selectKeep = (key) => {
+      const s = el('select', { class: 'dti dts' }, el('option', { value: '0', text: 'Biarkan (sesuai lampiran)' }), ...SIZES.map((v) => el('option', { value: String(v), text: String(v) })));
+      s.value = String(f[key] || 0);
+      s.addEventListener('change', () => { f[key] = Number(s.value); changed(); });
+      sync.push(() => { s.value = String(f[key] || 0); });
+      return s;
+    };
     // excl = kunci pilihan lain yang otomatis dimatikan saat ini dicentang (hanya satu yang boleh aktif)
     const check = (key, t, cls, excl) => {
       const c = el('input', { type: 'checkbox', class: 'dtc' });
@@ -53,8 +62,8 @@
       sync.push(() => { c.checked = !!f[key]; });
       return el('label', { class: 'dtchk ' + (cls || '') }, c, el('span', { text: t }));
     };
-    // Tiga pilihan mode: hanya satu aktif. Memilih mode menukar kotak daftar bagian (laporan/lampiran vs makalah).
-    const MODES = [['lampiran', 'Parafrase/ubah judul lampiran'], ['laporan', 'Buat Laporan baru'], ['makalah', 'Buat makalah baru']];
+    // Empat pilihan mode: hanya satu aktif. Memilih mode menukar kotak daftar bagian (laporan/lampiran vs makalah vs format).
+    const MODES = [['lampiran', 'Parafrase/ubah judul lampiran'], ['laporan', 'Buat Laporan baru'], ['makalah', 'Buat makalah baru'], ['format', 'Sesuaikan dengan format lampiran']];
     const modeBtns = MODES.map(([key, t]) => {
       const b = el('button', { type: 'button', class: 'dtmode', text: t });
       b.addEventListener('click', () => {
@@ -105,18 +114,36 @@
       check('mkPustaka', 'DAFTAR PUSTAKA', 'dtpus'),
       note('Daftar pustaka akan selalu menyesuaikan dengan refrensi'),
     );
+    // Mode format: tanpa daftar bagian. Hanya ukuran font, font, margin (kosong = biarkan) dan penjelasan tambahan.
+    const boxFormat = el('div', { class: 'dtbox' },
+      note('Tanpa daftar bagian. Isi dokumen tidak diubah, hanya formatnya. Kolom yang dikosongkan dibiarkan seperti di lampiran. Lampirkan file .docx lewat Input file.'),
+      label('Ukuran Font'),
+      row('Judul dan Blok institusi & Tahun', selectKeep('fmSampul')),
+      row('Identitas', selectKeep('fmIdent')),
+      row('BAB', selectKeep('fmBab')),
+      row('Sub-BAB dan Isi', selectKeep('fmIsi')),
+      el('div', { class: 'dtrow' }, el('span', { class: 'dtrl', text: 'Font' }), text('fmFont', 'Kosong = sesuai lampiran')),
+      el('div', { class: 'dtrow' }, el('span', { class: 'dtrl', text: 'Margin' }), text('fmMargin', 'Kosong = sesuai lampiran', { inputmode: 'text' })),
+      note('Margin: kiri.atas.kanan.bawah (cm), isi keempatnya. Contoh 4.4.3.3'),
+      label('Penjelasan tambahan (prioritas utama)'),
+      note('Dikerjakan paling dulu dan mengalahkan kolom di atas bila bertentangan. Contoh: spasi 1,5; judul BAB rata tengah dan tebal; daftar pustaka spasi 1; nomor halaman di tengah bawah.'),
+      area('fmTambahan', 'Tulis apa saja yang harus disesuaikan', 7),
+    );
     // Hanya kotak milik mode aktif yang tampil
-    sync.push(() => { boxLaporan.hidden = f.mode === 'makalah'; boxMakalah.hidden = f.mode !== 'makalah'; });
-    sync.forEach((fn) => fn());
+    sync.push(() => {
+      const fm = f.mode === 'format';
+      boxLaporan.hidden = f.mode === 'makalah' || fm; boxMakalah.hidden = f.mode !== 'makalah'; boxFormat.hidden = !fm;
+      boxHead.hidden = fm; boxCommon.hidden = fm;
+    });
 
-    const root = el('div', { class: 'dtpl' },
+    // Judul + referensi dan blok font/margin/tambahan biasa disembunyikan di mode format (div polos: atribut hidden cukup)
+    const boxHead = el('div', {},
       label('Judul laporan/makalah/referat'),
       text('judul', 'Pemeriksaan / pengamatan...', { maxlength: '300' }),
       label('Jumlah dan ketentuan referensi'),
       el('div', { class: 'dtrefs' }, select('refN', REFS), text('refRule', 'Batas tahun, luar/dalam negeri...')),
-      el('div', { class: 'dtmodes' }, ...modeBtns),
-      boxLaporan,
-      boxMakalah,
+    );
+    const boxCommon = el('div', {},
       label('Ukuran Font'),
       row('Judul dan Blok institusi & Tahun', select('fSampul', SIZES)),
       row('Identitas', select('fIdent', SIZES)),
@@ -127,6 +154,16 @@
       note('Margin: kiri.atas.kanan.bawah (cm). Contoh 4.4.3.3'),
       label('Tambahan'),
       area('tambahan', 'Permintaan lain (opsional)', 4),
+    );
+    sync.forEach((fn) => fn());
+
+    const root = el('div', { class: 'dtpl' },
+      boxHead,
+      el('div', { class: 'dtmodes' }, ...modeBtns),
+      boxLaporan,
+      boxMakalah,
+      boxFormat,
+      boxCommon,
     );
     const lock = () => {
       const d = dis();
