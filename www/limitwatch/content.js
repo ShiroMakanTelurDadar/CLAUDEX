@@ -15,13 +15,14 @@
   const FRAG_RE = /out of|usage|limit|upgrade|chatting|return|ran out|free|kehabisan|batas/i;
   const RESUME_BTN_RE = /^(continue|try again|retry|lanjutkan|coba lagi)$/i;
   const CHALLENGE_RE = /just a moment|attention required|verify you are human|checking your browser|performing security verification/i;
-  const SEND_LABEL_RE = /^(send|send message|kirim|kirim pesan)/i;
+  const SEND_LABEL_RE = /^(send|send message|submit|kirim|kirim pesan)/i;
   const STOP_LABEL_RE = /^(stop|stop response|stop generating|berhenti|hentikan)/i;
   // Teks status yang berdiri sendiri saat Claude bekerja ("Working on it", "Run a command"). "Ran 5 commands" (sudah selesai) sengaja tidak cocok.
   const BUSY_TEXT_RE = /^(working on it|thinking|run(ning)? (a |\d+ )?commands?|sedang bekerja|sedang berpikir|menjalankan perintah)\s*(\.{2,}|…)?$/i;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let lastSendErr = '';
+  let lastSendDiag = '';   // keadaan tombol kirim saat gagal terkirim (ikut di pesan galat)
   // Fase kerja sekarang: dilaporkan ke aplikasi tiap berganti, dan ikut di detak jantung (hb) supaya terlihat macet di mana
   let PHASE = 'mulai';
   const phase = (p) => { PHASE = p; try { browser.runtime.sendMessage({ type: 'phase', p }).catch(() => {}); } catch (_) {} };
@@ -70,7 +71,10 @@
   const composerText = (c) => (c ? (c.value !== undefined ? c.value : c.innerText || c.textContent || '') : '').replace(/​/g, '').trim();
 
   function buttons() { return [...document.querySelectorAll('button, [role="button"]')].filter(vis); }
-  const sendBtn = () => buttons().find((b) => SEND_LABEL_RE.test(labelOf(b)) && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+  // Tombol kirim: dikenali dari label atau data-testid. Tombol yang masih nonaktif (mis. lampiran belum selesai diunggah) tidak dihitung.
+  const isOff = (b) => b.disabled || b.getAttribute('aria-disabled') === 'true' || b.getAttribute('data-disabled') === 'true';
+  const sendBtnAny = () => buttons().find((b) => SEND_LABEL_RE.test(labelOf(b)) || /send/i.test(b.getAttribute('data-testid') || ''));
+  const sendBtn = () => { const b = sendBtnAny(); return b && !isOff(b) ? b : null; };
   const stopBtn = () => buttons().find((b) => STOP_LABEL_RE.test(labelOf(b)));
   const resumeBtn = () => buttons().find((b) => RESUME_BTN_RE.test(txt(b)));
 
@@ -176,7 +180,9 @@
   }
 
   // Isi kolom chat lalu kirim. Hasil: kode kegagalan ('' = terkirim).
-  async function typeAndSend(text) {
+  // hasAttach = ada lampiran yang baru dipasang: tombol kirim di claude.ai nonaktif sampai lampiran selesai diproses server,
+  // jadi tombolnya ditunggu jauh lebih lama (bukan 3 detik) sebelum dianggap tidak ada.
+  async function typeAndSend(text, hasAttach = false) {
     phase('kirim:tunggu-composer');
     const c = await waitFor(composer, 25000);
     if (!c) return 'no-composer';
@@ -190,28 +196,37 @@
       if (!composerText(composer()).includes(text.trim().slice(0, 20))) return 'text-not-inserted';
     }
     const pressEnter = () => {
-      c.focus();
-      for (const t of ['keydown', 'keypress', 'keyup']) {
-        c.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      const t = composer() || c;
+      t.focus();
+      for (const n of ['keydown', 'keypress', 'keyup']) {
+        t.dispatchEvent(new KeyboardEvent(n, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
       }
     };
     const submitted = () => !!stopBtn() || (composer() ? !composerText(composer()) : hasMessages());   // kolom chat hilang sesaat tanpa pesan = belum terkirim
-    phase('kirim:klik');
-    const b = await waitFor(sendBtn, 3000, 150);
-    if (b) click(b); else pressEnter();
-    phase('kirim:tunggu-terkirim');
-    const sent1 = await waitFor(submitted, 3500, 150);
-    if (sent1) return '';
-    // Belum terkirim: coba cara satunya (tombol kirim <-> Enter), sekali
-    const b2 = sendBtn();
-    if (b) pressEnter(); else if (b2) click(b2); else pressEnter();
-    const sent = await waitFor(() => submitted() || (hasMessages() && !composerText(composer())), 6000, 150);
-    return sent ? '' : 'not-submitted';
+    // Sampai 3 putaran: tunggu tombol kirim menyala, tekan, tunggu pesan terkirim. Putaran berikutnya mencoba Enter juga.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      phase('kirim:tunggu-tombol' + (attempt ? '#' + (attempt + 1) : ''));
+      const t0 = Date.now();
+      // Dengan lampiran, tombol yang ada tapi nonaktif ditunggu sampai 60 detik. Kalau tombol kirim tidak ada sama sekali (tampilan berubah), jangan menunggu lama.
+      let b = await waitFor(() => sendBtn() || (!sendBtnAny() && Date.now() - t0 > 6000 ? 'none' : null), attempt === 0 ? (hasAttach ? 60000 : 4000) : 10000, 200);
+      if (b === 'none') b = null;
+      phase('kirim:klik' + (attempt ? '#' + (attempt + 1) : ''));
+      if (b) click(b); else if (attempt > 0 || !hasAttach) pressEnter();
+      phase('kirim:tunggu-terkirim');
+      if (await waitFor(submitted, 4500, 150)) return '';
+      if (b) {   // tombol sudah ditekan tapi belum terkirim: coba Enter
+        pressEnter();
+        if (await waitFor(submitted, 3000, 150)) return '';
+      }
+    }
+    const any = sendBtnAny();
+    lastSendDiag = `kirimBtn=${any ? (isOff(any) ? 'nonaktif' : 'aktif') : 'tidak-ada'} lampiran=${hasAttach ? 1 : 0} tombol=[${buttons().map(labelOf).filter(Boolean).slice(-8).map((x) => x.slice(0, 20)).join('|')}]`;
+    return 'not-submitted';
   }
 
   // Versi ekstensi yang benar-benar berjalan: ikut di setiap pesan galat, supaya terlihat kode lama atau baru yang dipakai
   const EXT_VER = (() => { try { return (typeof browser !== 'undefined' && browser.runtime.getManifest().version) || '?'; } catch (_) { return '?'; } })();
-  const where = () => `url=${location.pathname} judul=${(document.title || '').slice(0, 40)} ext=v${EXT_VER} fase=${PHASE}${lastSendErr ? ' sendErr=' + lastSendErr : ''}`;
+  const where = () => `url=${location.pathname} judul=${(document.title || '').slice(0, 40)} ext=v${EXT_VER} fase=${PHASE}${lastSendErr ? ' sendErr=' + lastSendErr : ''}${lastSendDiag ? ' ' + lastSendDiag : ''}`;
 
   // ---------- Pancingan ----------
   async function stopResponse() {
@@ -1093,7 +1108,7 @@
         lap('siap');
         let upErr = '';
         if (Array.isArray(help.uploads) && help.uploads.length) { upErr = await attachUploads(help.uploads); lap('unggah'); }
-        const err = upErr ? 'attach-' + upErr : await typeAndSend(help.baitCmd || '');
+        const err = upErr ? 'attach-' + upErr : await typeAndSend(help.baitCmd || '', Array.isArray(help.uploads) && help.uploads.length > 0);
         if (!upErr) lap('kirim');
         let gotZip = false;
         if (err) res = limitText() ? { outcome: 'limit', text: limitText() } : { outcome: 'fail', text: `why:${err} ${where()}` };
