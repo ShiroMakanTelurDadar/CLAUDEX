@@ -44,7 +44,7 @@
     try {
       const t = await fs.read(jp(name, 'State/job.json'));
       const j = t ? JSON.parse(t) : null;
-      if (j && j.type === 'plus') j.type = 'default';   // 'plus' pernah dipakai sebentar, kini jadi Claudex S (id default)
+      if (j && j.type === 'plus') j.type = 'default';   // 'plus' pernah dipakai sebentar, kini jadi Claudex (id default)
       return j;
     } catch (_) { return null; }
   }
@@ -159,7 +159,7 @@
   // type = jenis proyek (shiro / doc / kosong = proyek lama: hanya zip). Jenis baru boleh melampirkan mp3, glb, docx, pdf, gambar, dst. (lihat RC.TYPES)
   async function inZips(name, type) {
     const re = RC.attachRe(type);
-    const L = RC.limitsFor(type, isPro());
+    const L = RC.limitsFor(type);
     return (await fs.list(jp(name, 'In'))).filter((f) => re.test(f.path)).slice(0, L ? Math.min(L.maxAttach, RC.attachLimit(type)) : RC.attachLimit(type));
   }
   async function attachmentsFor(job, cur) {
@@ -172,11 +172,10 @@
     if (job.type === 'doc' && (await fs.read(jp(job.name, 'In/brief.md')))) ups.push(jp(job.name, 'In/brief.md'));
     return ups;
   }
-  function hintFor(job) { return job.type === 'default' && limitsOf(job) ? '' : RC.budgetHint(job.stats); }
+  function hintFor(job) { return limitsOf(job) ? '' : RC.budgetHint(job.stats); }
   const maxStages = () => RC.clampSteps((typeof settings !== 'undefined' && settings.maxStages) || RC.MAX_STEPS);
-  // Batas Claudex Free (null = tanpa batas: jenis lain, proyek lama, atau premium aktif)
-  const isPro = () => !!(window.Premium && Premium.has && Premium.has('chat'));   // batas Free jenis Claudex S dicabut oleh paket Claudex (chat) atau VIP
-  const limitsOf = (job) => RC.limitsFor(job && job.type, isPro());
+  // Batas Claudex gratis (null = tanpa batas: Claudex S, jenis lain, atau proyek lama)
+  const limitsOf = (job) => RC.limitsFor(job && job.type);
   const maxStagesFor = (job) => { const L = limitsOf(job); return L ? Math.min(maxStages(), L.maxSteps) : maxStages(); };
   async function promptFor(job, cur) {
     if (cur.kind === 'plan') {
@@ -645,7 +644,7 @@
       if (i < 0) { notice('Semua tahap sudah selesai', 'Tidak ada tahap yang perlu dipecah.'); return; }
       job.split = { index: i, why: job.error || `tahap ${job.plan.steps[i].id} gagal`, go: false };
     }
-    { const L = limitsOf(job); if (L && job.plan.steps.length >= L.maxSteps) { notice('Batas Claudex Free', `Claudex Free maksimal ${L.maxSteps} tahap, tahap tidak bisa dipecah lagi. Aktifkan Premium (Control > Premium) atau ulangi tahap ini dengan ▶.`); return; } }
+    { const L = limitsOf(job); if (L && job.plan.steps.length >= L.maxSteps) { notice('Batas Claudex', `Claudex maksimal ${L.maxSteps} tahap, tahap tidak bisa dipecah lagi. Pakai Claudex S (premium, Control > Premium) atau ulangi tahap ini dengan ▶.`); return; } }
     if (job.plan.steps.length >= maxStages()) {
       // Batas tahap tercapai: naikkan sedikit otomatis (maksimal batas keras), jangan berhenti diam-diam
       const next = RC.clampSteps(maxStages() + 3);
@@ -663,12 +662,12 @@
   }
 
   // ---------- Proyek: buat, hapus, ekspor ----------
-  // type: 'default' | 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
+  // type: 'default' | 's' | 'shiro' | 'doc' | '' (kosong = proyek umum gaya lama). Doc menyimpan pilihan template di job.form dan menyusun brief.md darinya.
   async function createProject(name, brief, pool, type) {
-    { const L = RC.limitsFor(type, isPro());
+    { const L = RC.limitsFor(type);
       if (L) {
-        if (pool.length > L.maxPool) throw new Error(`Claudex Free maksimal ${L.maxPool} akun per proyek. Aktifkan Premium untuk lebih banyak.`);
-        if (jobs.filter((j) => j.type === 'default').length >= L.maxProjects) throw new Error(`Claudex Free maksimal ${L.maxProjects} proyek. Hapus proyek lama atau aktifkan Premium.`);
+        if (pool.length > L.maxPool) throw new Error(`Claudex maksimal ${L.maxPool} akun per proyek. Pakai Claudex S untuk lebih banyak.`);
+        if (jobs.filter((j) => j.type === 'default').length >= L.maxProjects) throw new Error(`Claudex maksimal ${L.maxProjects} proyek. Hapus proyek lama atau pakai Claudex S.`);
       } }
     const dirs = await fs.dirs('');
     if (dirs.includes(name)) throw new Error('Nama proyek sudah dipakai');
@@ -912,13 +911,14 @@
   // Akun dipilih dengan mengetuk gelembungnya. Angka di gelembung = urutan prioritas = urutan ketukan.
   // onCreated(nama) dipanggil setelah proyek dibuat.
   // Jenis premium terkunci kalau kode premium belum aktif
-  // Jenis premium terbuka kalau fiturnya dibeli (doc = Claudex Doc, shiro = fitur 'vid') atau VIP. Jenis baru di masa depan otomatis terbuka untuk VIP.
+  // Jenis premium terbuka kalau fiturnya dibeli (doc = Claudex Doc, shiro = fitur 'vid') atau VIP. Claudex S ikut terbuka sebagai bonus dari paket apa pun. Jenis baru di masa depan otomatis terbuka untuk VIP.
   const featOf = (t) => (t === 'shiro' ? 'vid' : t);
-  const premiumLocked = (t) => RC.needsPremium(t) && !(window.Premium && Premium.has && Premium.has(featOf(t)));
+  // Claudex S = bonus: terbuka oleh paket apa pun (Doc, vid, chat, tambahan akun, VIP). Premium.active() = ada paket aktif.
+  const premiumLocked = (t) => RC.needsPremium(t) && !(window.Premium && (t === 's' ? Premium.active && Premium.active() : Premium.has && Premium.has(featOf(t))));
   function newProjectForm(onCreated) {
     if (!accounts.length) { toast('Tambahkan akun dulu.'); return; }
     const nameIn = el('input', { placeholder: 'Judul proyek (huruf, angka, - atau _)', autocomplete: 'off', maxlength: '40' });
-    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan), Claudex S = estafet biasa tanpa skill (bawaan, versi Free ada batas), Doc = laporan akademik (skill laporan-akademik), vid = video (skill shirovideo). Deretan kartu digeser kiri-kanan. Wajib dipilih satu.
+    // Jenis proyek: Claudex = estafet biasa tanpa skill (bawaan, gratis, ada batas), Claudex S = estafet sama tanpa batas + hemat token (premium), Doc = laporan akademik (skill laporan-akademik), vid = video (skill shirovideo). Deretan kartu digeser kiri-kanan. Wajib dipilih satu.
     let type = 'default';
     const typeEl = el('div', { class: 'rtypes' });
     const paintType = () => {
