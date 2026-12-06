@@ -174,6 +174,8 @@
     ].join('\n');
   }
   // Brief Doc bermode format (Sesuaikan dengan format lampiran)
+  // Brief memuat `tambahan:` yang terisi (semua mode Doc): prioritas utama
+  const hasTambahan = (b) => /^tambahan:\s*\S/mi.test(String(b || ''));
   const isFormatBrief = (b) => /^mode:\s*format\s*$/mi.test(String(b || ''));
 
   // ---------- Prompt ----------
@@ -550,8 +552,9 @@
     'ATURAN JENIS DOC (laporan akademik):',
     '- Semua pekerjaan memakai skill laporan-akademik (cari foldernya: `ls -d /mnt/skills/*/laporan-akademik`). Baca SKILL.md-nya dulu, lalu references/ yang relevan (struktur.md, referensi-apa.md, pola-praktikum.md).',
     '- Brief berbentuk `kunci: nilai`. `bagian:` memakai kode lb (latar belakang), tujuan, prinsip, tinjauan, metode (BAB III), pembahasan, kesimpulan, saran, pustaka. Yang tidak tertulis memakai default skill: ref 10, ukuran 16/14/14/12, margin 4/4/3/3 (kiri/atas/kanan/bawah, cm), font Times New Roman.',
-    '- Brief `mode:` ada empat dan hanya satu yang berlaku: `format` (sesuaikan dengan format lampiran: hanya font, ukuran, margin, dan TAMBAHAN yang diterapkan ke file lampiran .docx, isi tidak diubah, tanpa referensi atau daftar bagian; jalankan scripts/sesuaikan_format.py, baca references/format-lampiran.md; TAMBAHAN = prioritas utama), `lampiran` (parafrase / ubah judul lampiran, bagian lain tidak disentuh), `baru` (laporan baru dari nol, lampiran = template atau contoh), `makalah` (makalah baru: ikuti langkah Makalah di SKILL.md, references/makalah.md, assets/contoh-makalah.json; kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka; `subbab:` = rincian sub-BAB pembahasan dipisah " ; ", awalan "-" = sub-sub-BAB).',
+    '- Brief `mode:` ada empat dan hanya satu yang berlaku: `format` (sesuaikan dengan format lampiran: hanya font, ukuran, margin, dan TAMBAHAN yang diterapkan ke file lampiran .docx, isi tidak diubah, tanpa daftar bagian; judul, referensi, dan identitas di brief tetap ada sebagai bahan, dipakai hanya bila TAMBAHAN atau lampiran memerlukannya; jalankan scripts/sesuaikan_format.py, baca references/format-lampiran.md; TAMBAHAN = prioritas utama), `lampiran` (parafrase / ubah judul lampiran, bagian lain tidak disentuh), `baru` (laporan baru dari nol, lampiran = template atau contoh), `makalah` (makalah baru: ikuti langkah Makalah di SKILL.md, references/makalah.md, assets/contoh-makalah.json; kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka; `subbab:` = rincian sub-BAB pembahasan dipisah " ; ", awalan "-" = sub-sub-BAB).',
     '- Hasil akhir laporan = file .docx. Bagian, jumlah dan ketentuan referensi, ukuran font, jenis font, dan margin mengikuti PILIHAN TEMPLATE di brief persis. Pilihan pengguna mengalahkan default skill.',
+    '- TAMBAHAN: bila brief memuat `tambahan:` (atau catatan setelah baris kosong), itu PRIORITAS UTAMA di semua mode. Baca dan pecah jadi instruksi lebih dulu, kerjakan paling teliti, dan bila bertentangan dengan pilihan template (bagian, susunan, font, ukuran, margin) atau default skill, TAMBAHAN menang. Yang tidak bisa dikalahkan: referensi harus nyata dan sudah dilihat, data dan identitas tidak dikarang. Tambahan yang tidak bisa dipenuhi disebut di blok `state`.',
     '- REFERENSI: hanya yang benar-benar dilihat di chat ini (hasil pencarian web atau lampiran). DILARANG menulis penulis, judul, tahun, DOI, atau URL dari ingatan. Kurang dari jumlah diminta: sebutkan jumlah sebenarnya, jangan dikarang.',
     '- Sitasi APA 7 di akhir paragraf. Pembahasan, tujuan, hasil, kesimpulan, dan saran tanpa sitasi. Daftar pustaka selalu menyesuaikan referensi yang disitasi.',
     '- Hasil pengamatan hanya dari data pengguna (angka atau kondisi sampel di brief atau lampiran). Tanpa data, tulis `[Isi hasil pengamatan]`. Gambar dan keterangan gambar ditambahkan pengguna secara manual.',
@@ -592,7 +595,7 @@
       '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ] : (o.type === 'doc' && isFormatBrief(b)) ? [
       `- Maksimal ${max} tahap, tetapi pekerjaan ini kecil: rencanakan 1 tahap saja (2 tahap hanya bila TAMBAHAN di brief panjang dan rumit).`,
-      '- Brief `mode: format` (Sesuaikan dengan format lampiran): hanya FORMAT file lampiran .docx yang diubah (font, ukuran, margin, dan permintaan TAMBAHAN). Isi tulisan tidak diubah. Tanpa referensi, sitasi, sampul baru, atau daftar bagian.',
+      '- Brief `mode: format` (Sesuaikan dengan format lampiran): hanya FORMAT file lampiran .docx yang diubah (font, ukuran, margin, dan permintaan TAMBAHAN). Isi tulisan tidak diubah. Tanpa daftar bagian. Judul, referensi (jumlah dan ketentuan), dan identitas di brief tetap ada sebagai bahan: dipakai hanya bila TAMBAHAN atau lampiran memerlukannya (mis. sampul masih [Nama]/[NIM], daftar pustaka diminta dirapikan atau ditambah), selain itu isi tidak diubah.',
       '- TAMBAHAN di brief = prioritas utama: dikerjakan lebih dulu dan paling teliti; bila bertentangan dengan font, ukuran, atau margin, TAMBAHAN menang. Field yang kosong (tanda `-` atau tidak ada) dibiarkan seperti di lampiran.',
       '- Urutan kerja: baca_brief.py (menulis format.json dan mencetak TAMBAHAN), pecah TAMBAHAN jadi instruksi, sesuaikan_format.py pada file lampiran, sisa TAMBAHAN dengan python-docx, lalu periksa (baca_format.py, teks sebelum dan sesudah harus sama).',
       '- Tahap terakhir menghasilkan <nama lampiran>-format.docx. Jangan merencanakan nama zip, aplikasi yang menentukan.',
@@ -600,6 +603,7 @@
       `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), jalankan baca_brief.py (menulis format.json otomatis) dan tulis kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
       '- Bila brief `mode: lampiran` (parafrase / ubah judul lampiran): rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
       '- Bila brief `mode: makalah`: susunan = sampul, kata pengantar, daftar isi, BAB I (1.1 latar belakang, 1.2 rumusan masalah, 1.3 tujuan), BAB II pembahasan (sub-BAB dari `subbab:`), BAB III penutup (3.1 rekomendasi, 3.2 kesimpulan), daftar pustaka; penomoran angka (1.1, 2.1.1). Tahap disesuaikan: (1) referensi + kerangka; (2) BAB I; (3) BAB II (boleh dibagi per sub-BAB); (4) BAB III + bagian awal; (5) bangun dan periksa.',
+      ...(hasTambahan(b) ? ['- Brief memuat TAMBAHAN = prioritas utama: pecah jadi instruksi, tulis di instructions tahap yang mengerjakannya, dan bila bertentangan dengan pilihan template, TAMBAHAN menang.'] : []),
       '- Tiap tahap kecil: satu chat pendek. Pencarian referensi yang panjang boleh dibagi dua tahap.',
       '- Tahap terakhir menghasilkan laporan.docx dan memeriksanya. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ];
@@ -636,7 +640,7 @@
     if (t === 'doc' && isFormatBrief(brief)) {
       return [
         'ATURAN TAHAP (wajib, jenis Doc, mode format):',
-        '- Ruang kerja: /home/claude/laporan. Hanya FORMAT yang diubah, isi tulisan tidak. Tanpa referensi, sitasi, sampul baru, atau daftar isi baru (kecuali TAMBAHAN memintanya).',
+        '- Ruang kerja: /home/claude/laporan. Hanya FORMAT yang diubah, isi tulisan tidak. Judul, referensi, dan identitas di brief = bahan: dipakai hanya bila TAMBAHAN atau lampiran memerlukannya (mis. sampul masih [Nama]/[NIM], daftar pustaka diminta dirapikan atau ditambah; referensi yang dipakai tetap harus nyata dan sudah dilihat). Sampul atau daftar isi baru hanya bila TAMBAHAN memintanya.',
         prevZip
           ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ.`
           : '- Ini tahap pertama: salin file lampiran .docx ke /home/claude/laporan/lampiran/ (aslinya jangan ditimpa). Lampiran .doc diubah ke .docx dulu; PDF atau gambar tidak bisa diformat ulang, katakan apa adanya.',
@@ -690,6 +694,7 @@
       prevZip
         ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ, jangan menulis ulang dari nol.`
         : '- Ini tahap pertama: mulai dari kosong. Lampiran dari pemilik proyek (docx, pdf, gambar, zip) dibaca sesuai Langkah 2 skill, lalu disalin ke /home/claude/laporan/lampiran/ supaya ikut zip tahap berikutnya.',
+      ...(hasTambahan(brief) ? ['- PRIORITAS: brief memuat `tambahan:`. Baca dulu, kerjakan paling teliti, dan bila bertentangan dengan pilihan template atau default skill, tambahan menang (kecuali referensi harus nyata dan data tidak dikarang).'] : []),
       last
         ? '- Tahap terakhir: bangun laporan.docx (`python3 <skill>/scripts/buat_docx.py isi.json laporan.docx`; atau edit file lampiran dengan python-docx / rapikan_docx.py bila `mode: lampiran`; makalah: isi.json berpenomoran angka sesuai assets/contoh-makalah.json), periksa sesuai Langkah 6 skill, perbaiki semua `GAGAL`. laporan.docx ikut di dalam zip.'
         : '- Tahap ini hanya menulis bagian yang diminta di TUGAS. Jangan membangun .docx kecuali tugas menyebutnya.',
@@ -781,8 +786,13 @@
     const f = normDocForm(form);
     const D = DOC_FORM_DEFAULT;
     if (f.mode === 'format') {
-      // Tanpa daftar bagian: hanya font, ukuran, margin, dan penjelasan tambahan. Field kosong = '-' (biarkan seperti di lampiran).
-      const B = ['#brief-laporan', 'v: 1', 'mode: format'];
+      // Tanpa daftar bagian. Judul, referensi, identitas tetap dikirim. Font, ukuran, margin kosong = '-' (biarkan seperti di lampiran).
+      const B = ['#brief-laporan', 'v: 1'];
+      if (f.judul.trim()) B.push(`judul: ${flat(f.judul)}`);
+      B.push('mode: format');
+      if (f.refN !== D.refN) B.push(`ref: ${f.refN}`);
+      if (f.refRule.trim()) B.push(`ref_aturan: ${flat(f.refRule)}`);
+      if (f.identitasOn && f.identitas.trim()) B.push(`identitas: ${flat(f.identitas)}`);
       const uk = [f.fmSampul, f.fmIdent, f.fmBab, f.fmIsi].map((n) => (n > 0 ? String(n) : '-'));
       if (uk.some((x) => x !== '-')) B.push(`ukuran: ${uk.join('/')}`);
       if (f.fmFont.trim()) B.push(`font: ${flat(f.fmFont)}`);
@@ -865,7 +875,7 @@
     skillNameFromFile, skillVersionFromFile, cmpVersion, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
-    buildProgress, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
+    buildProgress, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, hasTambahan, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RelayCore = api;
