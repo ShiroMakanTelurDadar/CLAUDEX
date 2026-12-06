@@ -17,7 +17,7 @@
   const PLAN_TIMEOUT = 6 * 60 * 1000;
   const DUMP_TIMEOUT = 120000;
   const MAX_TRIES = 3;                   // langkah yang selesai dijawab tapi file hasilnya tetap tidak lengkap: menyerah setelah ini
-  const MAX_FAILS = 2;                   // gagal berturut-turut di satu akun sebelum akun itu dilewati
+  const MAX_FAILS = 3;                   // chat tidak terkirim (belum ada balasan) berturut-turut di satu akun: baru setelah 3 kali akun itu dilewati
   const WAIT_COND_MS = 10 * 60 * 1000;   // syarat Wi-Fi / charging belum terpenuhi: cek lagi lewat alarm (bukan polling)
   const KEEP_CHATS = 2;                  // chat estafet yang disimpan per akun di claude.ai; yang lebih lama dihapus
   const RAW_KEEP = 8;                    // jumlah balasan mentah terakhir yang disimpan per proyek
@@ -190,7 +190,9 @@
   // Satu-satunya tempat prompt tahap disusun: dipakai promptFor (JS) dan chainSpecFor (prompt untuk native), supaya keduanya tidak bisa berbeda
   function stepPromptText(job, step, index, progress, inFiles, brief) {
     return RC.buildStepPrompt({
-      plan: job.plan, step, index, inFiles, hint: hintFor(job), type: job.type, saver: !limitsOf(job),
+      plan: job.plan, step, index, inFiles, type: job.type, saver: !limitsOf(job),
+      // percobaan ke-2 dan ke-3 sebuah tahap: sertakan petunjuk cari penyebab (tahap yang belum pernah gagal: kosong)
+      hint: [hintFor(job), RC.retryHint((job.tries && job.tries[step.id]) || 0, MAX_TRIES, job.tryWhy && job.tryWhy[step.id])].filter(Boolean).join('\n'),
       prevZip: index > 0 ? job.plan.steps[index - 1].zip : '', progress, brief,
     });
   }
@@ -257,7 +259,8 @@
     const G = g();
     if (!ready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
     { const j0 = await loadJob(name); if (j0 && premiumLocked(j0.type)) { toast('Proyek ini memakai jenis yang belum ada di paketmu. Beli paketnya atau VIP, lalu aktifkan kode di Control > Premium.', 6000); return; } }
-    { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && !String((j0.form && j0.form.judul) || '').trim()) { toast('Isi judul laporan di template dulu.', 6000); return; } }
+    { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && !String((j0.form && j0.form.judul) || '').trim() && !(j0.form && j0.form.mode === 'format')) { toast('Isi judul laporan di template dulu.', 6000); return; } }
+    { const j0 = await loadJob(name); if (j0 && !j0.plan && j0.type === 'doc' && j0.form && j0.form.mode === 'format' && !(await inZips(name, 'doc')).length) { toast('Lampirkan file .docx yang mau disesuaikan formatnya lewat Input file dulu.', 6000); return; } }
     { const j0 = await loadJob(name); if (j0 && !j0.plan) { const b0 = await fs.read(jp(name, 'In/brief.md')); if (!b0 || b0.trim().length < 20) { toast('Tulis brief proyek di kolom chat dulu (minimal 20 karakter).', 6000); return; } } }
     if (typeof checking !== 'undefined' && (checking || (typeof resumeBusy !== 'undefined' && resumeBusy))) { toast('Tunggu pengecekan akun selesai dulu.'); return; }
     const run = { name, cancel: false };
@@ -473,7 +476,12 @@
       if (n >= MAX_FAILS) skip.add(a.id);
       job.tries = job.tries || {};
       job.tries[tag + ':fail'] = (job.tries[tag + ':fail'] || 0) + 1;
-      if (job.tries[tag + ':fail'] >= MAX_TRIES * 2) return fail(job, `Gagal terus di ${tag}: ${why || 'tidak diketahui'}`);
+      if (job.tries[tag + ':fail'] >= MAX_TRIES * 3) return fail(job, `Chat tidak terkirim ${MAX_TRIES * 3}x di ${tag}: ${why || 'tidak diketahui'}`);
+      // Chat yang tidak terkirim bukan tanda akun rusak (tahap belum jalan, jatah akun tidak terbuang): beri jeda singkat lalu coba lagi
+      if (!skip.has(a.id)) {
+        await logEv(name, 'send-retry', { tag, account: a.name, n, max: MAX_FAILS, why });
+        await new Promise((r) => setTimeout(r, Math.min(12000, 4000 * n)));
+      }
       return 'next';
     }
     fails.delete(a.id);
@@ -550,19 +558,22 @@
     }
 
     // Tidak ada zip. Kalau prompt sudah terkirim, ini tahap yang gagal di akun ini (jatah terbuang).
-    if (res.sent) {
+    // Limit bukan kegagalan tahap (akun kehabisan jatah di tengah jalan), jadi tidak dihitung sebagai kesempatan.
+    if (res.sent && state !== 'limit') {
       const list = job.stageFails[cur.step.id] = job.stageFails[cur.step.id] || [];
       list.push(a.id);
       await logEv(name, 'stage-fail', { tag, account: a.name, n: list.length, state });
-      // Anti-buang akun: gagal di 2 akun berbeda berturut-turut -> berhenti, jangan ke akun ketiga
-      if (RC.shouldStopStage(list)) {
-        job.split = { index: cur.index, why: `${tag} gagal di 2 akun berturut-turut (${state})`, go: false };
-        return fail(job, `Tahap ${tag} gagal di 2 akun berturut-turut tanpa zip. Berhenti supaya akun lain tidak terbuang. Saran: ketuk "✂ Pecah tahap" agar tahap ini dibagi lebih kecil.`);
+      // Tiga kesempatan: baru dianggap gagal kalau 3 percobaan tidak menghasilkan zip tahap. Percobaan 2 dan 3 membawa petunjuk "cari solusi dulu".
+      if (RC.shouldStopStage(list, MAX_TRIES)) {
+        job.split = { index: cur.index, why: `${tag} tidak menghasilkan zip setelah ${MAX_TRIES} kesempatan (${state})`, go: false };
+        return fail(job, `Tahap ${tag} tidak menghasilkan zip setelah ${MAX_TRIES} kesempatan. Saran: ketuk "✂ Pecah tahap" agar tahap ini dibagi lebih kecil.`);
       }
     }
     if (state !== 'limit') {
       job.tries = job.tries || {};
       job.tries[tag] = (job.tries[tag] || 0) + 1;
+      job.tryWhy = job.tryWhy || {};
+      job.tryWhy[tag] = String(res.cards || '').slice(0, 120) || (state === 'done' ? 'balasan selesai tanpa zip' : state);
       job.error = `Tahap ${tag} selesai dijawab tapi zip tidak terunduh${res.cards ? ' (' + String(res.cards).slice(0, 120) + ')' : ''}`;
       await logEv(name, 'no-zip', { tag, try: job.tries[tag] });
       if (job.tries[tag] >= MAX_TRIES) return fail(job, `Tahap ${tag}: zip tidak terunduh ${MAX_TRIES}x. ${job.error}`);
