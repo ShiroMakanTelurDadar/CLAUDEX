@@ -103,8 +103,8 @@
       bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Premium' }),
         h('div', { class: 'crow' }, h('span', { text: 'Status' }), stEl2),
         ...lines.map((t) => h('div', { class: 'crow' }, h('span', { text: t }))),
-        h('p', { class: 'cnote', text: 'Free: Claudex S dengan batas (maks 3 tahap, 3 lampiran, 2 MB per file, 3 akun, 3 proyek, tanpa mode hemat token). Paket dibeli per fitur: Claudex (chat) membuka batas Free, Claudex Doc dan Claudex vid membuka jenisnya masing-masing, Tambahan akun menambah 3 akun. VIP membuka semua fitur (termasuk fitur baru) dan 9 akun. Paket apa pun juga membuka tema. Satu kode berlaku untuk semua pembelianmu; setelah membeli lagi, ketuk Segarkan.' }),
-        ...(hasCode ? [h('div', { class: 'cacts' },
+        h('p', { class: 'cnote', text: 'Satu kode berlaku untuk semua pembelianmu, ketuk Segarkan setelah membeli paket baru.' }),
+        ...(hasCode ? [h('div', { class: 'cacts tight' },
           cbtn('Segarkan', async () => {
             const r = await Premium.refresh();
             if (r.ok) { say(pmMsg, 'Paket diperbarui.', true); setTimeout(build, 600); setTimeout(() => autoSkills(true), 900); } else say(pmMsg, r.err || 'Gagal.');
