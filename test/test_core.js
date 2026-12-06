@@ -92,3 +92,20 @@ assert(Object.values(RC.TYPES).every((T) => !/BATAS FREE|PREMIUM/.test(T.about) 
 const sS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 's', saver: true });
 assert(/ATURAN JENIS CLAUDEX/.test(sS) && /HEMAT TOKEN/.test(sS) && RC.isBaseType('s') && RC.isBaseType('default') && !RC.isBaseType('doc'));
 assert(RC.isAttach('a.py', 's') && RC.attachLimit('s') === 8);
+
+// Mode format (Sesuaikan dengan format lampiran) + tiga kesempatan
+const fmBrief = RC.buildDocBrief({ mode: 'format', fmFont: 'Arial', fmBab: 13, fmIsi: 11, fmMargin: '3,5.4.3.3', fmTambahan: 'spasi 1,5\njudul BAB rata tengah' });
+assert(/^mode: format$/m.test(fmBrief) && /^ukuran: -\/-\/13\/11$/m.test(fmBrief) && /^margin: 3\.5\/4\/3\/3$/m.test(fmBrief) && !/^(judul|ref|bagian|sampul):/m.test(fmBrief));
+assert(/\n\nspasi 1,5\njudul BAB rata tengah$/.test(fmBrief));
+assert.strictEqual(RC.buildDocBrief({ mode: 'format' }), '#brief-laporan\nv: 1\nmode: format');
+assert(RC.isFormatBrief(fmBrief) && !RC.isFormatBrief(RC.buildDocBrief({})));
+const fmPlan = RC.buildPlanPrompt(fmBrief, [], { maxSteps: 6, type: 'doc' });
+assert(/mode: format/.test(fmPlan) && /rencanakan 1 tahap saja/.test(fmPlan) && /sesuaikan_format\.py/.test(fmPlan) && !/BAB IV/.test(fmPlan));
+const fmS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: fmBrief, inFiles: [], prevZip: '', hint: '', type: 'doc' });
+assert(/mode format/.test(fmS1) && /sesuaikan_format\.py/.test(fmS1) && /TAMBAHAN prioritas utama/.test(fmS1) && /zip -r \/mnt\/user-data\/outputs\/stage_01\.zip laporan/.test(fmS1) && !/buat_docx\.py/.test(fmS1));
+assert(/mode: format/.test(dcS2) === false && /buat_docx\.py/.test(dcS2));   // mode lain tidak berubah
+assert(/`format`/.test(RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'x', inFiles: [], prevZip: '', hint: '', type: 'doc' })));
+// tiga kesempatan: berhenti hanya setelah 3 percobaan tanpa zip (akun mana pun)
+assert(!RC.shouldStopStage([]) && !RC.shouldStopStage(['a']) && !RC.shouldStopStage(['a', 'b']) && RC.shouldStopStage(['a', 'b', 'c']) && RC.shouldStopStage(['a', 'a', 'a']));
+assert.strictEqual(RC.retryHint(0, 3, 'x'), '');
+assert(/PERCOBAAN KE-2 DARI 3/.test(RC.retryHint(1, 3, 'zip tidak ada')) && /zip tidak ada/.test(RC.retryHint(1, 3, 'zip tidak ada')) && /PERCOBAAN KE-3/.test(RC.retryHint(2, 3, '')));
