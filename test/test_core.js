@@ -33,7 +33,7 @@ assert.strictEqual(RC.skillVerdict({ state: 'loggedout' }).kind, 'loggedout'); a
 const nv = RC.skillVerdict({ state: 'fail', text: 'why:skill-no-upload url=/x' }); assert(nv.kind === 'fail' && nv.retryUrl);
 assert(!RC.skillVerdict({ state: 'fail', text: 'why:skill-error already exists' }).retryUrl);
 // ---- Jenis proyek: Claudex S (default), Doc dan Claudex vid (shiro) ----
-assert(RC.typeInfo('default') && RC.typeInfo('default').label === 'Claudex S' && RC.typeInfo('shiro').label === 'Claudex vid' && !RC.typeInfo('plus') && Object.keys(RC.TYPES).join() === 'default,doc,shiro');
+assert(RC.typeInfo('default') && RC.typeInfo('default').label === 'Claudex' && RC.typeInfo('s').label === 'Claudex S' && RC.typeInfo('shiro').label === 'Claudex vid' && !RC.typeInfo('plus') && Object.keys(RC.TYPES).join() === 'default,s,doc,shiro');
 assert(RC.isAttach('a.docx', 'default') && RC.isAttach('x.pdf', 'default') && RC.isAttach('a.py', 'default') && !RC.isAttach('a.txt', 'default') && RC.attachLimit('default') === 8);
 const dfPlan = RC.buildPlanPrompt('ubah file a.docx jadi formal', [], { maxSteps: 5, type: 'default' });
 assert(/Maksimal 5 tahap/.test(dfPlan) && /tanpa skill/.test(dfPlan) && !/shirovideo|laporan-akademik|caveman|ATURAN MODEL KARAKTER|Boleh membaca SKILL/.test(dfPlan) && /"steps"/.test(dfPlan));
@@ -80,11 +80,15 @@ assert.strictEqual(RC.skillNameFromFile('laporan-akademik-v2.2.zip'), 'laporan-a
 assert.strictEqual(RC.cmpVersion('2.10', '2.9'), 1); assert.strictEqual(RC.cmpVersion('2.1', '2.2'), -1);
 assert.strictEqual(RC.cmpVersion('2.2', '2.2.0'), 0); assert.strictEqual(RC.cmpVersion('', '2.2'), null);
 console.log('skill version OK');
-assert(!RC.needsPremium('default') && RC.needsPremium('shiro') && RC.needsPremium('doc') && !RC.needsPremium('') && !RC.needsPremium('x'));
+assert(!RC.needsPremium('default') && RC.needsPremium('s') && RC.needsPremium('shiro') && RC.needsPremium('doc') && !RC.needsPremium('') && !RC.needsPremium('x'));
 // ---- Claudex Free: batas dan mode hemat token ----
-assert(RC.limitsFor('default', false) === RC.FREE_LIMITS && !RC.limitsFor('default', true) && !RC.limitsFor('shiro', false) && !RC.limitsFor('', false));
-assert(RC.FREE_LIMITS.maxAccounts === 3 && RC.limitsFor('default', false).maxAccounts === 3 && !RC.limitsFor('default', true));
+assert(RC.limitsFor('default') === RC.FREE_LIMITS && !RC.limitsFor('s') && !RC.limitsFor('shiro') && !RC.limitsFor(''));
+assert(RC.FREE_LIMITS.maxAccounts === 3 && RC.limitsFor('default').maxAccounts === 3 && !RC.limitsFor('s'));
 const frS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: false });
 const prS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 'default', saver: true });
 assert(!/HEMAT TOKEN/.test(frS) && /HEMAT TOKEN/.test(prS));
 assert(Object.values(RC.TYPES).every((T) => !/BATAS FREE|PREMIUM/.test(T.about) && /FUNGSI/.test(T.about)));
+// ---- Claudex S (premium): prompt sama dengan Claudex, tapi hemat token dan tanpa batas ----
+const sS = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'b', inFiles: [], prevZip: '', hint: '', type: 's', saver: true });
+assert(/ATURAN JENIS CLAUDEX/.test(sS) && /HEMAT TOKEN/.test(sS) && RC.isBaseType('s') && RC.isBaseType('default') && !RC.isBaseType('doc'));
+assert(RC.isAttach('a.py', 's') && RC.attachLimit('s') === 8);
