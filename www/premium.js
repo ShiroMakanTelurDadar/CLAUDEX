@@ -11,7 +11,7 @@
 
   const K_CODE = 'cdx_code', K_TOKEN = 'cdx_token', K_DEV = 'cdx_dev';
   const RECHECK_MS = 6 * 3600 * 1000;   // cek ulang ke server paling cepat tiap 6 jam
-  const LABEL = { vip: 'VIP (semua fitur)', chat: 'Claudex (chat)', doc: 'Claudex Doc', vid: 'Claudex vid' };
+  const LABEL = { vip: 'VIP (semua fitur)', chat: 'Claudex S', doc: 'Claudex Doc', vid: 'Claudex vid' };
   const dec = new TextDecoder(), enc = new TextEncoder();
 
   const ls = {
@@ -104,7 +104,8 @@
     // Ada paket apa pun yang aktif (fitur, VIP, atau tambahan akun). Dipakai untuk membuka tema.
     active: () => keys().length > 0 || extra() > 0,
     // Fitur tertentu terbuka? 'chat' | 'doc' | 'vid' | fitur baru nanti. VIP membuka semuanya, termasuk fitur yang belum ada.
-    has: (k) => fOn('vip') || fOn(k),
+    // Bonus: paket apa pun (Doc, vid, tambahan akun, atau VIP) ikut membuka Claudex S (kunci 'chat').
+    has: (k) => fOn('vip') || fOn(k) || (k === 'chat' && keys().length + extra() > 0),
     vip: () => fOn('vip'),
     // Jumlah akun tambahan di atas batas Free (paket akun + bonus VIP).
     extraAccounts: extra,
@@ -118,6 +119,7 @@
     summary() {
       const out = keys().sort((a, b) => (a === 'vip' ? -1 : b === 'vip' ? 1 : 0)).map((k) => `${LABEL[k] || k}: ${state.f[k] === 0 ? 'permanen' : 'sampai ' + new Date(state.f[k]).toLocaleDateString('id-ID')}`);
       if (extra() > 0) out.push(`Tambahan akun: +${extra()}`);
+      if (out.length && !fOn('vip') && !fOn('chat')) out.push('Bonus: Claudex S');
       return out;
     },
     token: () => (live() ? ls.get(K_TOKEN) : null),
