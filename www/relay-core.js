@@ -159,11 +159,22 @@
     if (m.avg < 1) return 'CATATAN JATAH: akun-akun sebelumnya kehabisan jatah sebelum satu tahap selesai. Kerjakan tahap ini SEHEMAT mungkin: kode ringkas, jangan jalankan banyak percobaan, jangan menjelaskan panjang.';
     return `CATATAN JATAH: rata-rata satu akun menyelesaikan sekitar ${m.avg.toFixed(1)} tahap sebelum limit. Tetap hemat: jangan menjalankan perintah yang tidak perlu.`;
   }
-  // Aturan anti-buang akun: tahap yang sama gagal tanpa hasil di 2 akun BERBEDA berturut-turut -> berhenti.
-  function shouldStopStage(failAccounts) {
-    const f = failAccounts || [];
-    return f.length >= 2 && f[f.length - 1] !== f[f.length - 2];
+  // Tiga kesempatan: satu tahap baru dianggap gagal kalau 3 percobaan (akun mana pun) sudah terkirim tetapi tidak ada yang menghasilkan zip.
+  // Sebelumnya berhenti setelah 2 akun berbeda gagal; itu terlalu cepat untuk gangguan sesaat.
+  const STAGE_TRIES = 3;
+  function shouldStopStage(failAccounts, max) {
+    return (failAccounts || []).length >= (max || STAGE_TRIES);
   }
+  // Tambahan prompt untuk percobaan ke-(n+1) sebuah tahap: percobaan sebelumnya tidak menghasilkan zip, jadi carikan solusinya dulu.
+  function retryHint(n, max, why) {
+    if (!(n > 0)) return '';
+    return [
+      `PERCOBAAN KE-${n + 1} DARI ${max || STAGE_TRIES} untuk tahap ini. Percobaan sebelumnya tidak menghasilkan zip yang terunduh${why ? ' (' + String(why).replace(/\s+/g, ' ').slice(0, 120) + ')' : ''}.`,
+      'Cari penyebabnya dulu, lalu pakai cara yang lebih sederhana: baca pesan error skrip dan perbaiki, kerjakan bagian yang pasti saja dan tandai sisanya `[...]`, pastikan zip dibuat di /mnt/user-data/outputs/ dengan nama persis dan ditampilkan lewat present_files. Jangan menjelaskan panjang, langsung kerjakan.',
+    ].join('\n');
+  }
+  // Brief Doc bermode format (Sesuaikan dengan format lampiran)
+  const isFormatBrief = (b) => /^mode:\s*format\s*$/mi.test(String(b || ''));
 
   // ---------- Prompt ----------
   const MODEL_RULES = [
@@ -495,9 +506,9 @@
     doc: {
       id: 'doc', tier: 'premium', label: 'Claudex Doc', sub: 'Laporan akademik .docx (skill laporan-akademik)', skill: 'laporan-akademik',
       about: [
-        'Isi template (judul, referensi, bagian, font, margin). Hasil: zip berisi laporan.docx.',
+        'Isi template (judul, referensi, bagian, font, margin) atau pilih Sesuaikan dengan format lampiran. Hasil: zip berisi file .docx.',
         'FUNGSI',
-        'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka. Pilih satu: parafrase/ubah judul lampiran, laporan baru, atau makalah baru.',
+        'Membuat laporan praktikum, makalah, atau referat dalam file Word, lengkap dengan referensi dan daftar pustaka. Pilih satu: parafrase/ubah judul lampiran, laporan baru, makalah baru, atau sesuaikan dengan format lampiran (font, ukuran, margin, dan penjelasan tambahan, tanpa mengubah isi).',
       ].join('\n'),
       hint: 'Isi template di bawah, lampirkan file pendukung lewat Input file, lalu ketuk ▶.',
       attach: /\.(zip|docx?|pdf|pptx?|xlsx?|odt|png|jpe?g|webp)$/i, attachMax: 6,
@@ -539,7 +550,7 @@
     'ATURAN JENIS DOC (laporan akademik):',
     '- Semua pekerjaan memakai skill laporan-akademik (cari foldernya: `ls -d /mnt/skills/*/laporan-akademik`). Baca SKILL.md-nya dulu, lalu references/ yang relevan (struktur.md, referensi-apa.md, pola-praktikum.md).',
     '- Brief berbentuk `kunci: nilai`. `bagian:` memakai kode lb (latar belakang), tujuan, prinsip, tinjauan, metode (BAB III), pembahasan, kesimpulan, saran, pustaka. Yang tidak tertulis memakai default skill: ref 10, ukuran 16/14/14/12, margin 4/4/3/3 (kiri/atas/kanan/bawah, cm), font Times New Roman.',
-    '- Brief `mode:` ada tiga dan hanya satu yang berlaku: `lampiran` (parafrase / ubah judul lampiran, bagian lain tidak disentuh), `baru` (laporan baru dari nol, lampiran = template atau contoh), `makalah` (makalah baru: ikuti langkah Makalah di SKILL.md, references/makalah.md, assets/contoh-makalah.json; kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka; `subbab:` = rincian sub-BAB pembahasan dipisah " ; ", awalan "-" = sub-sub-BAB).',
+    '- Brief `mode:` ada empat dan hanya satu yang berlaku: `format` (sesuaikan dengan format lampiran: hanya font, ukuran, margin, dan TAMBAHAN yang diterapkan ke file lampiran .docx, isi tidak diubah, tanpa referensi atau daftar bagian; jalankan scripts/sesuaikan_format.py, baca references/format-lampiran.md; TAMBAHAN = prioritas utama), `lampiran` (parafrase / ubah judul lampiran, bagian lain tidak disentuh), `baru` (laporan baru dari nol, lampiran = template atau contoh), `makalah` (makalah baru: ikuti langkah Makalah di SKILL.md, references/makalah.md, assets/contoh-makalah.json; kode bagian makalah: kp, di, lb, rumusan, tujuan, pembahasan, rekomendasi, kesimpulan, pustaka; `subbab:` = rincian sub-BAB pembahasan dipisah " ; ", awalan "-" = sub-sub-BAB).',
     '- Hasil akhir laporan = file .docx. Bagian, jumlah dan ketentuan referensi, ukuran font, jenis font, dan margin mengikuti PILIHAN TEMPLATE di brief persis. Pilihan pengguna mengalahkan default skill.',
     '- REFERENSI: hanya yang benar-benar dilihat di chat ini (hasil pencarian web atau lampiran). DILARANG menulis penulis, judul, tahun, DOI, atau URL dari ingatan. Kurang dari jumlah diminta: sebutkan jumlah sebenarnya, jangan dikarang.',
     '- Sitasi APA 7 di akhir paragraf. Pembahasan, tujuan, hasil, kesimpulan, dan saran tanpa sitasi. Daftar pustaka selalu menyesuaikan referensi yang disitasi.',
@@ -579,6 +590,12 @@
       '- Kelompokkan tahap skill yang berdekatan supaya muat dalam batas, tetapi tiap tahap tetap kecil (cukup satu chat pendek). Di "instructions" tulis persis id tahap skill yang dicakup, mis. "id skill: scenes, narasi, validasi".',
       '- Tahap pertama membuka ruang kerja (build_project.py init) dan menyimpan brief + asumsi di plan/brief.md. Tahap terakhir mencakup cek, aset, dan zip.',
       '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
+    ] : (o.type === 'doc' && isFormatBrief(b)) ? [
+      `- Maksimal ${max} tahap, tetapi pekerjaan ini kecil: rencanakan 1 tahap saja (2 tahap hanya bila TAMBAHAN di brief panjang dan rumit).`,
+      '- Brief `mode: format` (Sesuaikan dengan format lampiran): hanya FORMAT file lampiran .docx yang diubah (font, ukuran, margin, dan permintaan TAMBAHAN). Isi tulisan tidak diubah. Tanpa referensi, sitasi, sampul baru, atau daftar bagian.',
+      '- TAMBAHAN di brief = prioritas utama: dikerjakan lebih dulu dan paling teliti; bila bertentangan dengan font, ukuran, atau margin, TAMBAHAN menang. Field yang kosong (tanda `-` atau tidak ada) dibiarkan seperti di lampiran.',
+      '- Urutan kerja: baca_brief.py (menulis format.json dan mencetak TAMBAHAN), pecah TAMBAHAN jadi instruksi, sesuaikan_format.py pada file lampiran, sisa TAMBAHAN dengan python-docx, lalu periksa (baca_format.py, teks sebelum dan sesudah harus sama).',
+      '- Tahap terakhir menghasilkan <nama lampiran>-format.docx. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ] : [
       `- Maksimal ${max} tahap. Urutan yang disarankan: (1) baca lampiran, kumpulkan dan verifikasi referensi sesuai jumlah dan ketentuan di brief (simpan di referensi.md), jalankan baca_brief.py (menulis format.json otomatis) dan tulis kerangka isi.json; (2) BAB I; (3) BAB II; (4) BAB III; (5) BAB IV dan BAB V; (6) daftar pustaka, bangun laporan.docx, periksa. Gabungkan atau hapus tahap untuk bagian yang tidak dicentang di brief.`,
       '- Bila brief `mode: lampiran` (parafrase / ubah judul lampiran): rencanakan mode edit file lampiran di formatnya sendiri, bagian lain tidak disentuh.',
@@ -615,7 +632,24 @@
     ].filter((x) => x !== '').join('\n');
   }
 
-  function typedStageRules(t, zip, prevZip, last) {
+  function typedStageRules(t, zip, prevZip, last, brief) {
+    if (t === 'doc' && isFormatBrief(brief)) {
+      return [
+        'ATURAN TAHAP (wajib, jenis Doc, mode format):',
+        '- Ruang kerja: /home/claude/laporan. Hanya FORMAT yang diubah, isi tulisan tidak. Tanpa referensi, sitasi, sampul baru, atau daftar isi baru (kecuali TAMBAHAN memintanya).',
+        prevZip
+          ? `- Lampiran chat ini: \`${prevZip}\` = isi ruang kerja sampai tahap sebelumnya. Ekstrak ke /home/claude, lanjutkan dari situ.`
+          : '- Ini tahap pertama: salin file lampiran .docx ke /home/claude/laporan/lampiran/ (aslinya jangan ditimpa). Lampiran .doc diubah ke .docx dulu; PDF atau gambar tidak bisa diformat ulang, katakan apa adanya.',
+        '- Ketentuan: jalankan `python3 <skill>/scripts/baca_brief.py <jalur brief.md> --out /home/claude/laporan` (menulis format.json yang hanya berisi field terisi, dan mencetak TAMBAHAN). TAMBAHAN prioritas utama: bila bertentangan dengan font, ukuran, atau margin, ubah format.json mengikuti TAMBAHAN.',
+        '- Terapkan: `python3 <skill>/scripts/sesuaikan_format.py lampiran.docx <nama>-format.docx --config /home/claude/laporan/format.json`, lalu kerjakan sisa TAMBAHAN dengan python-docx pada file hasil (panduan: references/format-lampiran.md di skill). Jangan membangun ulang dokumen.',
+        last
+          ? '- Tahap terakhir: periksa dengan `baca_format.py` pada hasil, pastikan teks sama dengan aslinya, perbaiki semua `GAGAL`. File <nama lampiran>-format.docx ikut di dalam zip.'
+          : '- Tahap ini hanya mengerjakan bagian yang diminta di TUGAS.',
+        `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
+        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+        '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): perubahan yang diterapkan, instruksi TAMBAHAN yang tidak bisa dipenuhi, asumsi.',
+      ].join('\n');
+    }
     if (isBaseType(t)) {
       return [
         'ATURAN TAHAP (wajib, jenis Claudex):',
@@ -695,7 +729,7 @@
       '',
       typedAuto(o.type, o.saver),
       '',
-      typedStageRules(o.type, step.zip, prevZip, index === plan.steps.length - 1),
+      typedStageRules(o.type, step.zip, prevZip, index === plan.steps.length - 1, brief),
       hint ? '\n' + hint : '',
     ].filter((x) => x !== '').join('\n');
   }
@@ -703,7 +737,7 @@
   // ---------- Template Doc: pilihan pengguna -> brief ----------
   const DOC_FORM_DEFAULT = {
     judul: '', refN: 10, refRule: '',
-    mode: 'lampiran',   // lampiran = parafrase/ubah judul lampiran | laporan = laporan baru | makalah = makalah baru (pilih salah satu)
+    mode: 'lampiran',   // lampiran = parafrase/ubah judul lampiran | laporan = laporan baru | makalah = makalah baru | format = sesuaikan dengan format lampiran (pilih salah satu)
     onlyAttach: true,   // turunan dari mode (dipertahankan untuk proyek lama)
     identitasOn: true, identitas: '',
     lb: true, tujuan: true, prinsip: true, tinjauan: true,
@@ -715,9 +749,12 @@
     mkPembahasan: true, mkSub: '',
     mkRekom: true, mkKesimpulan: true, mkPustaka: true,
     fSampul: 16, fIdent: 14, fBab: 14, fIsi: 12, font: '', margin: '4.4.3.3', tambahan: '',
+    // Mode format (Sesuaikan dengan format lampiran): kosong / 0 = biarkan seperti di lampiran
+    fmSampul: 0, fmIdent: 0, fmBab: 0, fmIsi: 0, fmFont: '', fmMargin: '', fmTambahan: '',
   };
-  const DOC_MODES = ['lampiran', 'laporan', 'makalah'];
+  const DOC_MODES = ['lampiran', 'laporan', 'makalah', 'format'];
   const DOC_NUM = ['refN', 'fSampul', 'fIdent', 'fBab', 'fIsi'];
+  const DOC_NUM0 = ['fmSampul', 'fmIdent', 'fmBab', 'fmIsi'];   // boleh 0 = biarkan
   const DOC_BOOL = ['mkSampul', 'mkKp', 'mkDi', 'mkLb', 'mkRumusan', 'mkTujuan', 'mkPembahasan', 'mkRekom', 'mkKesimpulan', 'mkPustaka', 'identitasOn', 'lb', 'tujuan', 'prinsip', 'tinjauan', 'metodeRef', 'metodeOwn', 'pembahasan', 'kesimpulan', 'saran', 'pustaka'];
   function normDocForm(f) {
     const o = Object.assign({}, DOC_FORM_DEFAULT, f || {});
@@ -725,9 +762,10 @@
     if (!(f && DOC_MODES.includes(f.mode))) o.mode = (f && f.onlyAttach === false) ? 'laporan' : 'lampiran';
     o.onlyAttach = o.mode === 'lampiran';
     for (const k of DOC_NUM) o[k] = Math.max(1, Math.min(200, Math.floor(Number(o[k])) || DOC_FORM_DEFAULT[k]));
+    for (const k of DOC_NUM0) o[k] = Math.max(0, Math.min(200, Math.floor(Number(o[k])) || 0));
     for (const k of DOC_BOOL) o[k] = !!o[k];
     if (o.metodeRef && o.metodeOwn) o.metodeRef = false;   // BAB III: hanya satu (sesuaikan dengan referensi ATAU milikku)
-    for (const k of ['judul', 'refRule', 'identitas', 'mkIdentitas', 'mkSub', 'metodeText', 'font', 'margin', 'tambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
+    for (const k of ['judul', 'refRule', 'identitas', 'mkIdentitas', 'mkSub', 'metodeText', 'font', 'margin', 'tambahan', 'fmFont', 'fmMargin', 'fmTambahan']) o[k] = String(o[k] == null ? '' : o[k]).slice(0, 4000);
     return o;
   }
   // "4.4.3.3" = kiri.atas.kanan.bawah dalam cm (urutan sama dengan margin_cm di format-default.json skill). Desimal pakai koma: "3,5.4.3.3".
@@ -742,6 +780,19 @@
   function buildDocBrief(form) {
     const f = normDocForm(form);
     const D = DOC_FORM_DEFAULT;
+    if (f.mode === 'format') {
+      // Tanpa daftar bagian: hanya font, ukuran, margin, dan penjelasan tambahan. Field kosong = '-' (biarkan seperti di lampiran).
+      const B = ['#brief-laporan', 'v: 1', 'mode: format'];
+      const uk = [f.fmSampul, f.fmIdent, f.fmBab, f.fmIsi].map((n) => (n > 0 ? String(n) : '-'));
+      if (uk.some((x) => x !== '-')) B.push(`ukuran: ${uk.join('/')}`);
+      if (f.fmFont.trim()) B.push(`font: ${flat(f.fmFont)}`);
+      const fm = parseMargin(f.fmMargin);
+      if (fm) B.push(`margin: ${[fm.kiri, fm.atas, fm.kanan, fm.bawah].join('/')}`);
+      else if (f.fmMargin.trim()) B.push(`margin: ${flat(f.fmMargin)}`);
+      // Penjelasan tambahan = prioritas utama. Ditulis apa adanya (baris dipertahankan) setelah baris kosong = catatan pemilik di baca_brief.py
+      if (f.fmTambahan.trim()) B.push('', f.fmTambahan.trim());
+      return B.join('\n');
+    }
     const L = ['#brief-laporan', 'v: 1', `judul: ${flat(f.judul) || '[judul belum diisi]'}`];
     L.push(`mode: ${f.mode === 'makalah' ? 'makalah' : f.mode === 'laporan' ? 'baru' : 'lampiran'}`);
     if (f.refN !== D.refN) L.push(`ref: ${f.refN}`);
@@ -814,7 +865,7 @@
     skillNameFromFile, skillVersionFromFile, cmpVersion, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
-    buildProgress, pickAccount, measure, budgetHint, shouldStopStage, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
+    buildProgress, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RelayCore = api;
