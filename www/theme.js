@@ -1,6 +1,6 @@
 // Sistem tema. Tema dipilih di Control > Tema, disimpan di perangkat, dan dipasang sebelum halaman tampil.
 // Menambah tema baru: tambah satu entri di THEMES, lalu tambah blok html[data-theme="id"] di theme.css.
-// Tema "premium: true" hanya bisa dipilih kalau Premium aktif (lihat devmode.js / modul lisensi).
+// Tema "premium: true" hanya bisa dipilih kalau Premium aktif (lihat premium.js).
 (() => {
   'use strict';
   const KEY = 'theme';
@@ -43,7 +43,7 @@
       window.dispatchEvent(new Event('themechange'));
       return true;
     },
-    // Kalau tema yang sedang dipakai premium tapi Premium tidak aktif (mis. mode dev dimatikan), kembali ke tema bawaan gratis.
+    // Kalau tema yang sedang dipakai premium tapi Premium tidak aktif (mis. langganan habis), kembali ke tema bawaan gratis.
     enforce() {
       const cur = api.get();
       if (api.canUse(cur)) return false;
