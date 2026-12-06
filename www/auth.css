@@ -208,6 +208,8 @@ header h1 { white-space: nowrap; font-size: 21px; min-width: 0; }
 /* Panel akun: 2 baris. Baris 2 = 3 tombol kecil */
 .cacts { display: flex; gap: 8px; }
 .cacts .cbtn { margin-top: 0; padding: 8px 6px; font-size: 13px; }
+.cacts.tight { gap: 5px; }
+.cacts.tight .cbtn { flex: 1 1 0; min-width: 0; padding: 8px 2px; font-size: 11.5px; white-space: nowrap; }
 .csec .crow:first-child { margin-top: 0; }
 
 /* Kode pemulihan & kotak hapus akun di layar Lupa sandi */
