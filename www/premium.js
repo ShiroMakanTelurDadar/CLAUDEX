@@ -1,4 +1,4 @@
-// Modul lisensi Premium. Muat SEBELUM devmode.js (devmode membungkus window.Premium ini).
+// Modul lisensi Premium. Muat SEBELUM control.js, app.js, dan relay.js (index.html).
 // Alur: kode CDX1.xxxx.xxxx -> Worker (/activate) -> token bertanda tangan ECDSA P-256 -> diverifikasi offline di sini.
 // Satu kode per pengguna. Token memuat fitur apa saja yang aktif: { f: { chat|doc|vid|vip: 0 (permanen) atau waktu habis (ms) }, acc: akun tambahan }.
 // Token berlaku 7 hari tanpa internet; selama app terbuka dan online, token diperbarui otomatis. Pembelian baru muncul setelah "Segarkan".
@@ -62,6 +62,18 @@
     } finally { clearTimeout(to); }
   }
 
+  // POST JSON ke Worker. Mengembalikan { status, j } (j = isi JSON, atau null kalau bukan JSON).
+  async function post(path, body, ms) {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), ms || 12000);
+    try {
+      const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+      let j = null;
+      try { j = await r.json(); } catch (_) { /* bukan JSON */ }
+      return { status: r.status, j };
+    } finally { clearTimeout(to); }
+  }
+
   function clearAll() { ls.del(K_CODE); ls.del(K_TOKEN); state = null; }
 
   async function apply(r, code) {
@@ -122,6 +134,58 @@
       return { ok: true };
     },
     async remove() { clearAll(); notify(); },
+    // Skill yang berhak dipasang oleh paket ini (VIP = semua). Server: POST /skills { token, device } -> { ok, skills: [{ name, file }] }
+    // "file" memuat versi, mis. "shirovideo-v2.4.skill". File skill TIDAK ada di dalam app: dikirim server hanya kalau token sah.
+    async skillList() {
+      const token = live() ? ls.get(K_TOKEN) : null;
+      if (!token) return { ok: false, err: 'Belum ada paket aktif.' };
+      try {
+        const { status, j } = await post('/skills', { token, device: device() });
+        if (status === 404) return { ok: false, unsupported: true, err: 'Server belum mendukung pemasangan skill otomatis.' };
+        if (!j || !j.ok || !Array.isArray(j.skills)) return { ok: false, err: (j && j.err) || 'Server menolak.' };
+        return { ok: true, skills: j.skills.filter((s) => s && s.name && s.file) };
+      } catch (_) { return { ok: false, offline: true, err: 'Tidak bisa terhubung ke server.' }; }
+    },
+    // Unduh satu file skill. Server: POST /skill { token, device, name } -> { ok, file, b64 }
+    async skillFile(name) {
+      const token = live() ? ls.get(K_TOKEN) : null;
+      if (!token) return { ok: false, err: 'Belum ada paket aktif.' };
+      try {
+        const { j } = await post('/skill', { token, device: device(), name }, 120000);
+        if (!j || !j.ok || !j.file || !j.b64) return { ok: false, err: (j && j.err) || 'Server menolak.' };
+        const bin = atob(j.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return { ok: true, file: String(j.file), bytes };
+      } catch (_) { return { ok: false, err: 'Tidak bisa terhubung ke server.' }; }
+    },
+    // Tes koneksi bertahap supaya kelihatan di mana putusnya: alamat -> CORS -> kunci publik -> endpoint /activate.
+    async diagnose() {
+      const withTimeout = async (url, init) => {
+        const ctl = new AbortController();
+        const to = setTimeout(() => ctl.abort(), 12000);
+        try { return await fetch(url, Object.assign({ signal: ctl.signal }, init || {})); } finally { clearTimeout(to); }
+      };
+      if (!configured()) return { ok: false, err: 'Kunci publik belum diisi di premium.js.' };
+      // 1. Server terjangkau? (no-cors: hasilnya tidak bisa dibaca, tapi gagal hanya kalau alamat/jaringan bermasalah)
+      try { await withTimeout(API + '/pubkey', { mode: 'no-cors' }); }
+      catch (_) { return { ok: false, err: 'Langkah 1 gagal: server tidak terjangkau. Alamat Worker di premium.js salah (' + API.replace('https://', '') + '), Worker belum di-deploy, atau HP tidak ada internet. Buka alamat itu di browser HP untuk memastikan.' }; }
+      // 2. Bisa dibaca dari app? (butuh header CORS)
+      let txt = '';
+      try {
+        const r = await withTimeout(API + '/pubkey');
+        txt = (await r.text()).trim();
+        if (!r.ok) return { ok: false, err: 'Langkah 2: server menjawab HTTP ' + r.status + ' untuk /pubkey. Pastikan Worker punya route /pubkey.' };
+      } catch (_) { return { ok: false, err: 'Langkah 2 gagal: server terjangkau tapi jawabannya diblokir (CORS). Worker harus mengirim header Access-Control-Allow-Origin di setiap respons.' }; }
+      if (txt !== PUBKEY) return { ok: false, err: 'Langkah 3: kunci publik di server berbeda dengan PUBKEY di premium.js. Salin ulang isi ' + API.replace('https://', '') + '/pubkey ke premium.js.' };
+      // 3. POST JSON (memicu preflight OPTIONS) ke /activate dengan kode palsu: yang penting jawabannya JSON, bukan terputus.
+      try {
+        const r = await withTimeout(API + '/activate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: 'CDX1.AAAAAAAA.AAAAAAAA', device: device() }) });
+        let j = null; try { j = await r.json(); } catch (_) { /* bukan JSON */ }
+        if (!j) return { ok: false, err: 'Langkah 4: /activate menjawab HTTP ' + r.status + ' tapi bukan JSON. Cek kode Worker.' };
+      } catch (_) { return { ok: false, err: 'Langkah 4 gagal: POST ke /activate diblokir. Worker harus membalas permintaan OPTIONS (preflight) dengan status 204 dan header Access-Control-Allow-Methods / Allow-Headers: content-type.' }; }
+      return { ok: true, msg: 'Koneksi ke server normal, kunci publik cocok.' };
+    },
     refresh,
   };
   window.Premium = Premium;
