@@ -81,9 +81,20 @@
     ));
 
     // --- Premium: satu kode per pengguna. Paket yang dibeli (langganan per fitur, VIP, tambahan akun) tampil di sini ---
-    if (window.Premium && Premium.licensed !== false) {
+    if (window.Premium) {
       const pmMsg = msgEl();
-      const on = (Premium.realActive || Premium.active)();   // status lisensi asli (mode dev tidak dihitung)
+      // Pasang skill paket ke semua akun. Menu Control ditutup begitu jendela progres siap (supaya tidak tertutup menu ini).
+      const autoSkills = async (quiet) => {
+        if (!window.SkillPush || !SkillPush.auto) return;
+        const r = await SkillPush.auto({ quiet, onStart: close });
+        if (r && r.msg && sheet) say(pmMsg, r.msg, r.ok);
+      };
+      const testConn = async () => {
+        say(pmMsg, 'Menguji koneksi ke server...');
+        const r = await Premium.diagnose();
+        say(pmMsg, r.ok ? r.msg : r.err, !!r.ok);
+      };
+      const on = Premium.active();
       const hasCode = Premium.hasCode ? Premium.hasCode() : on;
       const lines = Premium.summary ? Premium.summary() : [];
       const stEl2 = h('b', { text: on ? 'Aktif' : 'Free' });
@@ -95,12 +106,14 @@
         ...(hasCode ? [h('div', { class: 'cacts' },
           cbtn('Segarkan', async () => {
             const r = await Premium.refresh();
-            if (r.ok) { say(pmMsg, 'Paket diperbarui.', true); setTimeout(build, 600); } else say(pmMsg, r.err || 'Gagal.');
+            if (r.ok) { say(pmMsg, 'Paket diperbarui.', true); setTimeout(build, 600); setTimeout(() => autoSkills(true), 900); } else say(pmMsg, r.err || 'Gagal.');
           }, 'alt'),
+          cbtn('Pasang skill', () => autoSkills(false), 'alt'),
+          cbtn('Tes koneksi', testConn, 'alt'),
           cbtn('Hapus kode', async () => { await Premium.remove(); build(); }, 'danger'))] : [codeIn,
-          h('div', { class: 'cacts' }, cbtn('Aktifkan', async () => {
+          h('div', { class: 'cacts' }, cbtn('Tes koneksi', testConn, 'alt'), cbtn('Aktifkan', async () => {
             const r = await Premium.activate(codeIn.value);
-            if (r.ok) { say(pmMsg, 'Kode aktif.', true); setTimeout(build, 700); } else say(pmMsg, r.err || 'Gagal.');
+            if (r.ok) { say(pmMsg, 'Kode aktif.', true); setTimeout(build, 700); setTimeout(() => autoSkills(true), 1000); } else say(pmMsg, r.err || 'Gagal.');
           }, 'alt'))]),
         pmMsg));
     }
