@@ -926,7 +926,7 @@
       typeEl.replaceChildren(...Object.values(RC.TYPES).map((T) => el('button', {
         type: 'button', class: `rtcard ${type === T.id ? 'on' : ''}${premiumLocked(T.id) ? ' locked' : ''}`, 'aria-pressed': type === T.id ? 'true' : 'false',
         onclick: () => { if (premiumLocked(T.id)) { toast(`${T.label} belum ada di paketmu. Beli paketnya atau VIP, lalu masukkan kode di Control > Premium.`, 5000); return; } type = T.id; paintType(); },
-      }, el('span', { class: 'rttitle', text: T.label }), (T.tier === 'premium' ? el('img', { class: 'pbadge', src: 'assets/premium-badge.png', alt: 'Premium', title: 'Fitur Premium', draggable: 'false' }) : el('span', { class: 'rttier free', text: 'FREE' })), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: /^[A-Z ]+$/.test(l) ? 'rth' : 'rtp', text: l }))))));
+      }, el('span', { class: 'rttitle', text: T.label }), (T.tier !== 'premium' ? el('span', { class: 'rttier free', text: 'FREE' }) : premiumLocked(T.id) ? el('img', { class: 'pbadge', src: 'assets/premium-badge.png', alt: 'Premium', title: 'Fitur Premium', draggable: 'false' }) : null), el('span', { class: 'rtbody' }, ...T.about.split('\n').map((l) => el('span', { class: /^[A-Z ]+$/.test(l) ? 'rth' : 'rtp', text: l }))))));
       typeEl.scrollLeft = sl;
     };
     paintType();
