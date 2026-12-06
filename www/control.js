@@ -90,7 +90,8 @@
         if (r && r.msg && sheet) say(pmMsg, r.msg, r.ok);
       };
       const testConn = async () => {
-        say(pmMsg, 'Menguji koneksi ke server...');
+        if (!Premium.diagnose) { say(pmMsg, 'premium.js yang baru belum terpasang: app masih memakai devmode.js / index.html lama. Ganti index.html dan premium.js, hapus devmode.js, lalu bangun ulang APK.'); return; }
+        say(pmMsg, 'Menguji koneksi ke server...', true);
         const r = await Premium.diagnose();
         say(pmMsg, r.ok ? r.msg : r.err, !!r.ok);
       };
