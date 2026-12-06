@@ -217,7 +217,7 @@
     if (splitB) { const ok = !!(job && job.plan && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
     const locked = !!(job && job.plan);
     inputEl.disabled = locked;
-    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : job && job.type === 'default' ? 'kolom chat (permintaan)' : 'kolom chat (brief proyek)';
+    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : job && RC.isBaseType(job.type) ? 'kolom chat (permintaan)' : 'kolom chat (brief proyek)';
     sendBtn.disabled = locked;
     // Jenis Doc memakai template, jadi kolom ketik dan tombol kirim (➤) disembunyikan
     { const hide = !!(job && job.type === 'doc'); if (cbarEl && (cbarEl.style.display === 'none') !== hide) cbarEl.style.display = hide ? 'none' : ''; }
@@ -265,8 +265,8 @@
     if (running()) { toast('Proyek sedang berjalan.'); return; }
     const fs = R().fs;
     const old = ((await fs.read(jp('In/brief.md'))) || '').trim();
-    { const L = RC.limitsFor(job.type, !!(window.Premium && Premium.has && Premium.has('chat')));
-      if (L && (old ? old.length + 2 : 0) + t.length > L.maxBrief) { toast(`Brief maks ${L.maxBrief} karakter di Claudex Free (sekarang ${(old ? old.length + 2 : 0) + t.length}). Persingkat atau aktifkan Premium.`, 6000); return; } }
+    { const L = RC.limitsFor(job.type);
+      if (L && (old ? old.length + 2 : 0) + t.length > L.maxBrief) { toast(`Brief maks ${L.maxBrief} karakter di Claudex (sekarang ${(old ? old.length + 2 : 0) + t.length}). Persingkat atau pakai Claudex S.`, 6000); return; } }
     await fs.write(jp('In/brief.md'), old ? old + '\n\n' + t : t);
     inputEl.value = '';
     autosize();
@@ -417,13 +417,13 @@
     }
   }
 
-  // Claudex Free: batas ukuran dan jumlah lampiran. true = ditolak (pesan sudah ditampilkan).
+  // Claudex (gratis): batas ukuran dan jumlah lampiran. true = ditolak (pesan sudah ditampilkan).
   async function freeBlocks(f) {
-    const L = RC.limitsFor(job && job.type, !!(window.Premium && Premium.has && Premium.has('chat')));
+    const L = RC.limitsFor(job && job.type);
     if (!L) return false;
-    if (f.size > L.maxFileBytes) { toast(`"${f.name}" ${(f.size / 1048576).toFixed(1)} MB. Claudex Free maks ${Math.round(L.maxFileBytes / 1048576)} MB per file. Aktifkan Premium untuk file lebih besar.`, 6000); return true; }
+    if (f.size > L.maxFileBytes) { toast(`"${f.name}" ${(f.size / 1048576).toFixed(1)} MB. Claudex maks ${Math.round(L.maxFileBytes / 1048576)} MB per file. Pakai Claudex S untuk file lebih besar.`, 6000); return true; }
     const n = (await R().fs.list(jp('In'))).filter((x) => RC.isAttach(x.path, job.type)).length;
-    if (n >= L.maxAttach) { toast(`Claudex Free maks ${L.maxAttach} lampiran. Hapus satu dulu atau aktifkan Premium.`, 6000); return true; }
+    if (n >= L.maxAttach) { toast(`Claudex maks ${L.maxAttach} lampiran. Hapus satu dulu atau pakai Claudex S.`, 6000); return true; }
     return false;
   }
 
