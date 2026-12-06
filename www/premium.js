@@ -104,22 +104,25 @@
     // Ada paket apa pun yang aktif (fitur, VIP, atau tambahan akun). Dipakai untuk membuka tema.
     active: () => keys().length > 0 || extra() > 0,
     // Fitur tertentu terbuka? 'chat' | 'doc' | 'vid' | fitur baru nanti. VIP membuka semuanya, termasuk fitur yang belum ada.
-    // Bonus: paket apa pun (Doc, vid, tambahan akun, atau VIP) ikut membuka Claudex S (kunci 'chat').
-    has: (k) => fOn('vip') || fOn(k) || (k === 'chat' && keys().length + extra() > 0),
+    // Claudex S (kunci 'chat') ikut status paket: terbuka selama VIP (permanen atau berlangganan), Doc, atau vid aktif, atau paket Claudex S sendiri. Tambahan akun TIDAK membukanya.
+    has: (k) => fOn('vip') || fOn(k) || (k === 'chat' && (fOn('doc') || fOn('vid'))),
     vip: () => fOn('vip'),
     // Jumlah akun tambahan di atas batas Free (paket akun + bonus VIP).
     extraAccounts: extra,
     // Masa berlaku terjauh dari langganan yang aktif; null kalau VIP/permanen atau tidak ada.
     exp() {
-      if (fOn('vip')) return null;
-      const t = keys().map((k) => state.f[k]).filter((v) => v > 0);
-      return t.length ? Math.max(...t) : null;
+      const t = keys().map((k) => state.f[k]);
+      if (!t.length || t.includes(0)) return null;
+      return Math.max(...t);
     },
     // Daftar baris untuk ditampilkan di panel Premium.
     summary() {
       const out = keys().sort((a, b) => (a === 'vip' ? -1 : b === 'vip' ? 1 : 0)).map((k) => `${LABEL[k] || k}: ${state.f[k] === 0 ? 'permanen' : 'sampai ' + new Date(state.f[k]).toLocaleDateString('id-ID')}`);
       if (extra() > 0) out.push(`Tambahan akun: +${extra()}`);
-      if (out.length && !fOn('vip') && !fOn('chat')) out.push('Bonus: Claudex S');
+      if (Premium.has('chat') && !fOn('vip') && !fOn('chat')) {   // Claudex S ikut paket Doc / vid: masa berlakunya mengikuti yang terjauh
+        const t = ['doc', 'vid'].filter(fOn).map((k) => state.f[k]);
+        out.push(`Claudex S (ikut paket): ${t.includes(0) ? 'permanen' : 'sampai ' + new Date(Math.max(...t)).toLocaleDateString('id-ID')}`);
+      }
       return out;
     },
     token: () => (live() ? ls.get(K_TOKEN) : null),
