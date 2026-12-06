@@ -155,7 +155,7 @@
             if (!Theme.set(t.id)) { say(themeMsg, `Tema ${t.name} khusus Premium. Aktifkan Premium untuk memakainya.`); return; }
             build();
           },
-        }, sw, h('span', { text: t.name }), t.premium ? h('img', { class: 'pbadge sm', src: 'assets/premium-badge.png', alt: 'Premium', draggable: 'false' }) : h('span', { class: 'ctpro', text: 'GRATIS' })));
+        }, sw, h('span', { text: t.name }), !t.premium ? h('span', { class: 'ctpro', text: 'GRATIS' }) : locked ? h('img', { class: 'pbadge sm', src: 'assets/premium-badge.png', alt: 'Premium', draggable: 'false' }) : null));
       }
       bodyEl.append(h('div', { class: 'csec' }, h('h3', { text: 'Tema' }), row, themeMsg));
     }
