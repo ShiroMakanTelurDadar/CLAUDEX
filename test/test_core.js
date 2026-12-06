@@ -95,7 +95,9 @@ assert(RC.isAttach('a.py', 's') && RC.attachLimit('s') === 8);
 
 // Mode format (Sesuaikan dengan format lampiran) + tiga kesempatan
 const fmBrief = RC.buildDocBrief({ mode: 'format', fmFont: 'Arial', fmBab: 13, fmIsi: 11, fmMargin: '3,5.4.3.3', fmTambahan: 'spasi 1,5\njudul BAB rata tengah' });
-assert(/^mode: format$/m.test(fmBrief) && /^ukuran: -\/-\/13\/11$/m.test(fmBrief) && /^margin: 3\.5\/4\/3\/3$/m.test(fmBrief) && !/^(judul|ref|bagian|sampul):/m.test(fmBrief));
+assert(/^mode: format$/m.test(fmBrief) && /^ukuran: -\/-\/13\/11$/m.test(fmBrief) && /^margin: 3\.5\/4\/3\/3$/m.test(fmBrief) && !/^(bagian|sampul):/m.test(fmBrief));
+const fmBrief2 = RC.buildDocBrief({ mode: 'format', judul: 'Gula Darah', refN: 12, refRule: '5 tahun', identitasOn: true, identitas: 'Budi\n123' });
+assert(/^judul: Gula Darah$/m.test(fmBrief2) && /^mode: format$/m.test(fmBrief2) && /^ref: 12$/m.test(fmBrief2) && /^ref_aturan: 5 tahun$/m.test(fmBrief2) && /^identitas: Budi ; 123$/m.test(fmBrief2) && !/^bagian:/m.test(fmBrief2));
 assert(/\n\nspasi 1,5\njudul BAB rata tengah$/.test(fmBrief));
 assert.strictEqual(RC.buildDocBrief({ mode: 'format' }), '#brief-laporan\nv: 1\nmode: format');
 assert(RC.isFormatBrief(fmBrief) && !RC.isFormatBrief(RC.buildDocBrief({})));
@@ -108,4 +110,11 @@ assert(/`format`/.test(RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], i
 // tiga kesempatan: berhenti hanya setelah 3 percobaan tanpa zip (akun mana pun)
 assert(!RC.shouldStopStage([]) && !RC.shouldStopStage(['a']) && !RC.shouldStopStage(['a', 'b']) && RC.shouldStopStage(['a', 'b', 'c']) && RC.shouldStopStage(['a', 'a', 'a']));
 assert.strictEqual(RC.retryHint(0, 3, 'x'), '');
+// Tambahan terisi = prioritas utama di semua mode Doc
+const tbBrief = RC.buildDocBrief({ judul: 'x', mode: 'laporan', tambahan: 'BAB III jangan dibuat' });
+assert(RC.hasTambahan(tbBrief) && !RC.hasTambahan(RC.buildDocBrief({ judul: 'x' })));
+const tbS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: tbBrief, inFiles: [], prevZip: '', hint: '', type: 'doc' });
+assert(/PRIORITAS UTAMA di semua mode/.test(tbS1) && /PRIORITAS: brief memuat `tambahan:`/.test(tbS1));
+assert(!/PRIORITAS: brief memuat/.test(dcS2) && /PRIORITAS UTAMA di semua mode/.test(dcS2));
+assert(/TAMBAHAN = prioritas utama/.test(RC.buildPlanPrompt(tbBrief, [], { maxSteps: 6, type: 'doc' })));
 assert(/PERCOBAAN KE-2 DARI 3/.test(RC.retryHint(1, 3, 'zip tidak ada')) && /zip tidak ada/.test(RC.retryHint(1, 3, 'zip tidak ada')) && /PERCOBAAN KE-3/.test(RC.retryHint(2, 3, '')));
