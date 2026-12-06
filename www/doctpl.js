@@ -2,7 +2,7 @@
 // (job.form di job.json, dan In/brief.md disusun ulang oleh RelayCore.buildDocBrief). Tampil di kolom chat selama rencana belum dibuat.
 //   Judul, jumlah + ketentuan referensi, empat mode (pilih salah satu: parafrase/ubah judul lampiran, laporan baru, makalah baru, sesuaikan dengan format lampiran),
 //   daftar bagian (centang; makalah memakai daftar BAB sendiri sesuai contoh makalah), ukuran font, font, margin, tambahan.
-//   Mode "Sesuaikan dengan format lampiran" tanpa judul, referensi, dan daftar bagian: hanya ukuran font, font, margin (kosong = biarkan seperti di lampiran) dan penjelasan tambahan (prioritas utama).
+//   Mode "Sesuaikan dengan format lampiran" tanpa daftar bagian: judul, referensi, dan identitas tetap tampil; ukuran font, font, margin kosong = biarkan seperti di lampiran; penjelasan tambahan = prioritas utama.
 (function () {
   'use strict';
   const RC = window.RelayCore;
@@ -114,9 +114,11 @@
       check('mkPustaka', 'DAFTAR PUSTAKA', 'dtpus'),
       note('Daftar pustaka akan selalu menyesuaikan dengan refrensi'),
     );
-    // Mode format: tanpa daftar bagian. Hanya ukuran font, font, margin (kosong = biarkan) dan penjelasan tambahan.
+    // Mode format: tanpa daftar bagian. Judul, referensi (boxHead) dan identitas tetap ada; font, ukuran, margin kosong = biarkan; tambahan = prioritas utama.
     const boxFormat = el('div', { class: 'dtbox' },
       note('Tanpa daftar bagian. Isi dokumen tidak diubah, hanya formatnya. Kolom yang dikosongkan dibiarkan seperti di lampiran. Lampirkan file .docx lewat Input file.'),
+      check('identitasOn', 'Nama/NIM/Kelas/Kelompok'),
+      area('identitas', 'Isi identitas (kosong = [Nama] [NIM])', 2),
       label('Ukuran Font'),
       row('Judul dan Blok institusi & Tahun', selectKeep('fmSampul')),
       row('Identitas', selectKeep('fmIdent')),
@@ -133,10 +135,10 @@
     sync.push(() => {
       const fm = f.mode === 'format';
       boxLaporan.hidden = f.mode === 'makalah' || fm; boxMakalah.hidden = f.mode !== 'makalah'; boxFormat.hidden = !fm;
-      boxHead.hidden = fm; boxCommon.hidden = fm;
+      boxCommon.hidden = fm;
     });
 
-    // Judul + referensi dan blok font/margin/tambahan biasa disembunyikan di mode format (div polos: atribut hidden cukup)
+    // Judul + referensi tampil di semua mode. Blok font/margin/tambahan biasa disembunyikan di mode format (diganti kotak format; div polos: atribut hidden cukup)
     const boxHead = el('div', {},
       label('Judul laporan/makalah/referat'),
       text('judul', 'Pemeriksaan / pengamatan...', { maxlength: '300' }),
@@ -152,8 +154,8 @@
       el('div', { class: 'dtrow' }, el('span', { class: 'dtrl', text: 'Font' }), text('font', 'Times New Roman')),
       el('div', { class: 'dtrow' }, el('span', { class: 'dtrl', text: 'Margin' }), text('margin', '4.4.3.3', { inputmode: 'text' })),
       note('Margin: kiri.atas.kanan.bawah (cm). Contoh 4.4.3.3'),
-      label('Tambahan'),
-      area('tambahan', 'Permintaan lain (opsional)', 4),
+      label('Tambahan (prioritas utama bila diisi)'),
+      area('tambahan', 'Permintaan lain (opsional). Bila diisi, dikerjakan paling dulu dan mengalahkan pilihan di atas', 4),
     );
     sync.forEach((fn) => fn());
 
