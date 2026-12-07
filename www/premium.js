@@ -155,14 +155,15 @@
     async skillFile(name) {
       const token = live() ? ls.get(K_TOKEN) : null;
       if (!token) return { ok: false, err: 'Belum ada paket aktif.' };
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 120000);
       try {
-        const { j } = await post('/skill', { token, device: device(), name }, 120000);
-        if (!j || !j.ok || !j.file || !j.b64) return { ok: false, err: (j && j.err) || 'Server menolak.' };
-        const bin = atob(j.b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return { ok: true, file: String(j.file), bytes };
+        const r = await fetch(API + '/skill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, device: device(), name }), signal: ctl.signal });
+        const file = r.headers.get('x-skill-file');
+        if (!r.ok || !file) { let j = null; try { j = await r.json(); } catch (_) { /* bukan JSON */ } return { ok: false, err: (j && j.err) || 'Server menolak.' }; }
+        return { ok: true, file, bytes: new Uint8Array(await r.arrayBuffer()) };
       } catch (_) { return { ok: false, err: 'Tidak bisa terhubung ke server.' }; }
+      finally { clearTimeout(to); }
     },
     // Tes koneksi bertahap supaya kelihatan di mana putusnya: alamat -> CORS -> kunci publik -> endpoint /activate.
     async diagnose() {
