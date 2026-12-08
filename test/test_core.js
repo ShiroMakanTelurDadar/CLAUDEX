@@ -56,7 +56,7 @@ assert(/checkpoint\.py resume stage_01\.zip/.test(shS2) && /build_project\.py zi
 const dcPlan = RC.buildPlanPrompt('JUDUL: x', [], { maxSteps: 6, type: 'doc' });
 assert(/skill laporan-akademik/.test(dcPlan) && /Maksimal 6 tahap/.test(dcPlan) && /referensi\.md/.test(dcPlan));
 const dcS2 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[1], index: 1, progress: 'p', brief: 'JUDUL: x', inFiles: [], prevZip: 'stage_01.zip', hint: '', type: 'doc' });
-assert(/^Pakai skill laporan-akademik/.test(dcS2) && /buat_docx\.py/.test(dcS2) && /zip -r \/mnt\/user-data\/outputs\/stage_02\.zip laporan/.test(dcS2) && /DILARANG menulis penulis/.test(dcS2));
+assert(/^Pakai skill laporan-akademik/.test(dcS2) && /buat_docx\.py/.test(dcS2) && /zip \/mnt\/user-data\/outputs\/stage_02\.zip laporan\.docx/.test(dcS2) && /HANYA berisi `laporan\.docx`/.test(dcS2) && /DILARANG menulis penulis/.test(dcS2));
 const dcS1 = RC.buildStepPrompt({ plan: plan0, step: plan0.steps[0], index: 0, progress: 'p', brief: 'JUDUL: x', inFiles: [], prevZip: '', hint: '', type: 'doc' });
 assert(/lampiran\//.test(dcS1) && !/buat_docx\.py isi\.json laporan\.docx/.test(dcS1));
 // Template Doc -> brief
