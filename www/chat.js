@@ -329,11 +329,22 @@
       else {
         // Proyek selesai: zip tahap terakhir = hasil akhir, ditampilkan sendiri di atas. Zip tahap lain dikelompokkan di bawahnya.
         const lastZip = job && job.status === 'done' && job.plan && job.plan.steps.length ? job.plan.steps[job.plan.steps.length - 1].zip : '';
-        const fin = lastZip ? outFiles.find((f) => f.path === lastZip) : null;
+        let fin = lastZip ? outFiles.find((f) => f.path === lastZip) : null;
+        // Proyek belum selesai (mis. tertunda karena limit): zip tahap selesai yang paling akhir ditampilkan sendiri dan bisa diunduh; zip tahap sebelumnya dikelompokkan
+        let finLabel = '★ Hasil akhir';
+        if (!fin && job && job.status !== 'done' && job.plan && job.plan.steps.length) {
+          const st = job.plan.steps;
+          for (let i = st.length - 1; i >= 0; i--) {
+            if (((job.steps || {})[st[i].id] || {}).status !== 'done') continue;
+            const f = outFiles.find((x) => x.path === st[i].zip);
+            if (f) { fin = f; finLabel = `◐ Tahap ${i + 1} dari ${st.length} (terakhir selesai, proyek belum tuntas)`; }
+            break;
+          }
+        }
         const rest = outFiles.filter((f) => f !== fin);
         const kids = [];
         if (fin) {
-          kids.push(el('div', { class: 'cfnone', text: '★ Hasil akhir' }), fileRow(fin, 'out'));
+          kids.push(el('div', { class: 'cfnone', text: finLabel }), fileRow(fin, 'out'));
           kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '↓ Unduh', 'aria-label': 'Unduh hasil akhir ke penyimpanan perangkat', onclick: () => exportOne(fin.path) }));
         }
         if (rest.length) {
