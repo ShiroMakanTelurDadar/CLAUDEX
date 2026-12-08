@@ -431,7 +431,40 @@
     for (const d of dl) if (d !== pick) await fs.del(d.path).catch(() => {});
     await logEv(job.name, 'zip', { zip: step.zip, from: pick.name, size: pick.size });
     job.lastZipSize = pick.size || 0;
+    // Jenis Doc, tahap terakhir: zip hasil akhir hanya boleh berisi laporan.docx (atau <lampiran>-format.docx). Jaring pengaman kalau Claude tetap memasukkan file kerja.
+    try { const slim = await slimFinalDoc(job, step); if (slim) job.lastZipSize = slim; } catch (e) { await logEv(job.name, 'slim-err', { msg: String((e && e.message) || e) }); }
     return true;
+  }
+
+  // Sisakan hanya file hasil akhir di zip tahap terakhir (jenis Doc). Zip asli tidak disentuh kalau file akhirnya tidak ditemukan atau ada kegagalan.
+  // Mengembalikan ukuran zip baru (byte), atau 0 kalau tidak ada yang diubah.
+  async function slimFinalDoc(job, step) {
+    if (job.type !== 'doc' || !job.plan || !job.plan.steps.length) return 0;
+    if (job.plan.steps[job.plan.steps.length - 1] !== step && job.plan.steps[job.plan.steps.length - 1].zip !== step.zip) return 0;
+    const path = jp(job.name, 'Out/' + step.zip);
+    const r = await g().projRead({ path, b64: true });
+    if (!r || !r.exists || !r.content || r.size > 30 * 1024 * 1024) return 0;
+    const bin = atob(r.content);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const brief = (await fs.read(jp(job.name, 'In/brief.md'))) || '';
+    const re = RC.finalDocRe(brief);
+    const res = RC.slimZip(u8, (n) => re.test(n));
+    if (!res) { await logEv(job.name, 'slim-skip', { zip: step.zip }); return 0; }   // tidak ada file akhir, atau zip sudah bersih
+    // Tulis ke berkas sementara dulu, baru menimpa zip asli (kalau gagal di tengah, zip asli tetap utuh)
+    const tmp = path + '.slim';
+    const CH = 3 * 128 * 1024;   // kelipatan 3 byte supaya base64 tiap potongan tidak berpadding
+    try {
+      for (let off = 0; off < res.data.length; off += CH) {
+        const buf = res.data.subarray(off, off + CH);
+        let b = '';
+        for (let i = 0; i < buf.length; i += 0x8000) b += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        await fs.writeB64(tmp, btoa(b), off > 0);
+      }
+      await g().projMove({ from: tmp, to: path });
+    } catch (e) { await fs.del(tmp).catch(() => {}); throw e; }
+    await logEv(job.name, 'zip-slim', { zip: step.zip, kept: res.kept, dropped: res.dropped.length, size: res.data.length });
+    return res.data.length;
   }
 
   // Memproses hasil satu percobaan. Mengembalikan 'stop' kalau job harus berhenti, selain itu lanjut ke putaran berikutnya.
