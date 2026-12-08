@@ -636,6 +636,23 @@
     ].filter((x) => x !== '').join('\n');
   }
 
+  // Aturan zip tahap jenis Doc. Tahap terakhir: zip hanya berisi file hasil akhir (rata di akar zip).
+  // Tahap lain: zip kumulatif seperti biasa (dibutuhkan tahap berikutnya), tetapi tanpa salinan .docx per tahap.
+  function docZipRules(zip, last, finalName) {
+    if (last) {
+      return [
+        `- ZIP HASIL AKHIR (ini tahap terakhir): satu file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/ yang HANYA berisi \`${finalName}\` di akar zip, tanpa folder dan tanpa file lain. JANGAN masukkan brief.md, peta.md, referensi.md, rencana_edit.md, catatan.md, log.md, format.json, isi.json, lampiran, atau tahap_N.docx. Contoh: \`cd /home/claude/laporan && zip /mnt/user-data/outputs/${zip} ${finalName}\`.`,
+        '- Sebelum menutup: jalankan `unzip -l` pada zip itu dan pastikan daftarnya hanya satu file. Bila ada file lain, buat zip ulang.',
+        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+      ];
+    }
+    return [
+      `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
+      '- Jangan menyimpan salinan .docx per tahap (tahap_N.docx dan sejenisnya). Draf .docx cukup SATU file bernama `laporan.docx` yang ditimpa tiap kali dibangun; file pemeriksaan sementara taruh di /tmp, bukan di folder laporan.',
+      '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+    ];
+  }
+
   function typedStageRules(t, zip, prevZip, last, brief) {
     if (t === 'doc' && isFormatBrief(brief)) {
       return [
@@ -647,10 +664,9 @@
         '- Ketentuan: jalankan `python3 <skill>/scripts/baca_brief.py <jalur brief.md> --out /home/claude/laporan` (menulis format.json yang hanya berisi field terisi, dan mencetak TAMBAHAN). TAMBAHAN prioritas utama: bila bertentangan dengan font, ukuran, atau margin, ubah format.json mengikuti TAMBAHAN.',
         '- Terapkan: `python3 <skill>/scripts/sesuaikan_format.py lampiran.docx <nama>-format.docx --config /home/claude/laporan/format.json`, lalu kerjakan sisa TAMBAHAN dengan python-docx pada file hasil (panduan: references/format-lampiran.md di skill). Jangan membangun ulang dokumen.',
         last
-          ? '- Tahap terakhir: periksa dengan `baca_format.py` pada hasil, pastikan teks sama dengan aslinya, perbaiki semua `GAGAL`. File <nama lampiran>-format.docx ikut di dalam zip.'
+          ? '- Tahap terakhir: periksa dengan `baca_format.py` pada hasil, pastikan teks sama dengan aslinya, perbaiki semua `GAGAL`.'
           : '- Tahap ini hanya mengerjakan bagian yang diminta di TUGAS.',
-        `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
-        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+        ...docZipRules(zip, last, '<nama lampiran>-format.docx'),
         '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): perubahan yang diterapkan, instruksi TAMBAHAN yang tidak bisa dipenuhi, asumsi.',
       ].join('\n');
     }
@@ -698,8 +714,7 @@
       last
         ? '- Tahap terakhir: bangun laporan.docx (`python3 <skill>/scripts/buat_docx.py isi.json laporan.docx`; atau edit file lampiran dengan python-docx / rapikan_docx.py bila `mode: lampiran`; makalah: isi.json berpenomoran angka sesuai assets/contoh-makalah.json), periksa sesuai Langkah 6 skill, perbaiki semua `GAGAL`. laporan.docx ikut di dalam zip.'
         : '- Tahap ini hanya menulis bagian yang diminta di TUGAS. Jangan membangun .docx kecuali tugas menyebutnya.',
-      `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder laporan (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} laporan\`.`,
-      '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan .docx terpisah dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+      ...docZipRules(zip, last, 'laporan.docx'),
       '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): jumlah referensi terverifikasi, bagian yang masih `[...]`, asumsi.',
     ].join('\n');
   }
@@ -870,12 +885,86 @@
     return { kind: 'fail', label: 'gagal', detail: tx.replace(/^why:/, '').slice(0, 140), retryUrl: /why:skill-no-upload/.test(tx) };
   }
 
+  // ---------- Zip hasil akhir jenis Doc ----------
+  // Tahap terakhir jenis Doc hanya boleh membawa file hasil akhir (laporan.docx, atau <lampiran>-format.docx untuk mode format).
+  // File kerja (brief.md, peta.md, referensi.md, rencana_edit.md, catatan.md, log.md, format.json) dan salinan per tahap (tahap_N.docx) tidak ikut.
+  const finalDocRe = (brief) => (isFormatBrief(brief) ? /(^|\/)[^\/]*-format\.docx$/i : /(^|\/)laporan\.docx$/i);
+
+  // Tulis ulang zip: hanya entri yang lolos pick(nama) yang dipertahankan, namanya diratakan ke akar zip (tanpa folder).
+  // Entri disalin mentah (tanpa dekompresi). Mengembalikan null bila tidak ada entri yang cocok, zip tidak terbaca (zip64, rusak),
+  // atau zip sudah berisi persis entri itu di akar: pemanggil memakai zip asli. Hasil: { data, kept: [nama baru], dropped: [nama] }.
+  function slimZip(u8, pick) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) { if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; } }
+    if (e < 0) return null;
+    const total = dv.getUint16(e + 10, true), cdSize = dv.getUint32(e + 12, true), cdOff = dv.getUint32(e + 16, true);
+    if (total === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) return null;
+    const dec = new TextDecoder(), enc = new TextEncoder();
+    const ents = [];
+    let p = cdOff;
+    for (let k = 0; k < total; k++) {
+      if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) return null;
+      const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      ents.push({ cd: p, nl, xl, cl, off: dv.getUint32(p + 42, true), name: dec.decode(u8.subarray(p + 46, p + 46 + nl)) });
+      p += 46 + nl + xl + cl;
+    }
+    // Ujung data tiap entri = awal entri berikutnya (menangani data descriptor)
+    const offs = ents.map((x) => x.off).sort((a, b) => a - b);
+    for (const x of ents) { const i = offs.indexOf(x.off); x.end = i + 1 < offs.length ? offs[i + 1] : cdOff; }
+    const keep = ents.filter((x) => !/\/$/.test(x.name) && pick(x.name));
+    if (!keep.length) return null;
+    // Satu nama dasar hanya sekali (dua laporan.docx di folder berbeda: yang terakhir di zip dipakai)
+    const byBase = new Map();
+    for (const x of keep) byBase.set(x.name.split('/').pop(), x);
+    const fin = Array.from(byBase.values());
+    if (fin.length === ents.length && fin.every((x) => x.name.indexOf('/') < 0)) return null;   // sudah bersih
+    const parts = [];
+    const cds = [];
+    let w = 0;
+    for (const x of fin) {
+      const nb = enc.encode(x.name.split('/').pop());
+      if (dv.getUint32(x.off, true) !== 0x04034b50) return null;
+      const lnl = dv.getUint16(x.off + 26, true), lxl = dv.getUint16(x.off + 28, true);
+      const dataStart = x.off + 30 + lnl + lxl;
+      if (dataStart > x.end) return null;
+      const lh = new Uint8Array(30 + nb.length + lxl);
+      lh.set(u8.subarray(x.off, x.off + 30), 0);
+      lh.set(nb, 30);
+      lh.set(u8.subarray(x.off + 30 + lnl, x.off + 30 + lnl + lxl), 30 + nb.length);
+      new DataView(lh.buffer).setUint16(26, nb.length, true);
+      const data = u8.subarray(dataStart, x.end);
+      const cd = new Uint8Array(46 + nb.length + x.xl + x.cl);
+      cd.set(u8.subarray(x.cd, x.cd + 46), 0);
+      cd.set(nb, 46);
+      cd.set(u8.subarray(x.cd + 46 + x.nl, x.cd + 46 + x.nl + x.xl + x.cl), 46 + nb.length);
+      const cdv = new DataView(cd.buffer);
+      cdv.setUint16(28, nb.length, true);
+      cdv.setUint32(42, w, true);
+      parts.push(lh, data);
+      cds.push(cd);
+      w += lh.length + data.length;
+    }
+    const cdStart = w;
+    let cdTotal = 0;
+    for (const c of cds) cdTotal += c.length;
+    const out = new Uint8Array(w + cdTotal + 22);
+    let q = 0;
+    for (const x of parts) { out.set(x, q); q += x.length; }
+    for (const c of cds) { out.set(c, q); q += c.length; }
+    const odv = new DataView(out.buffer);
+    odv.setUint32(q, 0x06054b50, true);
+    odv.setUint16(q + 8, fin.length, true); odv.setUint16(q + 10, fin.length, true);
+    odv.setUint32(q + 12, cdTotal, true); odv.setUint32(q + 16, cdStart, true);
+    return { data: out, kept: fin.map((x) => x.name.split('/').pop()), dropped: ents.filter((x) => fin.indexOf(x) < 0).map((x) => x.name) };
+  }
+
   const api = {
     TYPES, typeInfo, needsPremium, isBaseType, FREE_LIMITS, limitsFor, attachRe, attachLimit, isAttach, DOC_FORM_DEFAULT, normDocForm, parseMargin, buildDocBrief,
     skillNameFromFile, skillVersionFromFile, cmpVersion, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
-    buildProgress, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, hasTambahan, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
+    buildProgress, finalDocRe, slimZip, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, hasTambahan, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RelayCore = api;
