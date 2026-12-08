@@ -479,6 +479,9 @@ public class MainActivity extends BridgeActivity {
                 File f = projFile(call.getString("path", ""));
                 if (!f.isFile()) { call.reject("file tidak ada"); return; }
                 String name = call.getString("name", f.getName());
+                // Semua hasil unduhan masuk ke Download/Claudex/[subfolder proyek]/ supaya tidak tercampur dengan unduhan lain
+                String sub = safeFolder(call.getString("folder", ""));
+                String relDir = Environment.DIRECTORY_DOWNLOADS + "/Claudex" + (sub.isEmpty() ? "" : "/" + sub);
                 String ext = name.lastIndexOf('.') >= 0 ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
                 String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                 if (mime == null) mime = "application/octet-stream";
@@ -488,17 +491,18 @@ public class MainActivity extends BridgeActivity {
                     ContentValues v = new ContentValues();
                     v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                     v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, relDir);
                     Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                     if (uri == null) { call.reject("Tidak bisa membuat file"); return; }
                     OutputStream os = cr.openOutputStream(uri);
                     if (os == null) { call.reject("Tidak bisa menulis file"); return; }
                     copyStream(f, os);
-                    r.put("where", "Download/" + name);
+                    r.put("where", "Download" + relDir.substring(Environment.DIRECTORY_DOWNLOADS.length()) + "/" + name);
                     r.put("uri", uri.toString());
                 } else {
-                    File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                    if (dir == null) { call.reject("Penyimpanan tidak tersedia"); return; }
+                    File base = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (base == null) { call.reject("Penyimpanan tidak tersedia"); return; }
+                    File dir = new File(base, "Claudex" + (sub.isEmpty() ? "" : "/" + sub));
                     if (!dir.exists()) dir.mkdirs();
                     File out = new File(dir, name);
                     copyStream(f, new FileOutputStream(out));
@@ -510,6 +514,14 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 call.reject("projExport gagal: " + e.getMessage());
             }
+        }
+
+        // Nama subfolder aman: tanpa pemisah path dan karakter terlarang, maksimal 80 karakter. Kosong = langsung di Download/Claudex.
+        private static String safeFolder(String raw) {
+            String t = raw == null ? "" : raw.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+            while (t.startsWith(".")) t = t.substring(1);
+            if (t.length() > 80) t = t.substring(0, 80).trim();
+            return t;
         }
 
         private static void copyStream(File src, OutputStream os) throws Exception {
