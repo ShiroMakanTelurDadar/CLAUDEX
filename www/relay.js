@@ -748,7 +748,7 @@
     const last = j && j.status === 'done' && j.plan && j.plan.steps.length ? j.plan.steps[j.plan.steps.length - 1].zip : '';
     if (!last) { toast('Hasil akhir belum ada. Tombol unduh aktif setelah proyek selesai.'); return; }
     try {
-      const res = await g().projExport({ path: jp(name, 'Out/' + last), name: `${name}__${last.replace(/\//g, '__')}` });
+      const res = await g().projExport({ path: jp(name, 'Out/' + last), name: `${name}__${last.replace(/\//g, '__')}`, folder: name });
       let n = 0;
       try { n = await cleanStages(name); } catch (_) {}
       toast('Hasil akhir tersimpan di ' + ((res && res.where) || 'folder Download') + (n ? `. ${n} zip tahap dihapus dari aplikasi.` : ''), 7000);
