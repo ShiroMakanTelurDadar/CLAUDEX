@@ -506,7 +506,7 @@
       if (!have) throw new Error('file tidak ada');
       const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
       if (!x || !x.projExport) throw new Error('fitur simpan hanya ada di aplikasi Android (bukan di browser)');
-      const res = await x.projExport({ path: jp('Out/' + path), name: `${curName}__${path.replace(/\//g, '__')}` });
+      const res = await x.projExport({ path: jp('Out/' + path), name: `${curName}__${path.replace(/\//g, '__')}`, folder: curName });
       // Hasil akhir sudah aman di perangkat: zip tahap lain dihapus dari aplikasi (hanya kalau proyek selesai dan ini zip hasil akhir)
       let cleaned = 0;
       try {
