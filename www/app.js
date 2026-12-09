@@ -11,6 +11,8 @@ const HISTORY_MAX = 100;         // jumlah riwayat yang disimpan (yang paling la
 const Cap = window.Capacitor || {};
 const P = Cap.Plugins || {};
 const native = !!(Cap.isNativePlatform && Cap.isNativePlatform());
+// Mode Jawab aktif (answer.js): semua fitur otomatis dan pengecekan dijeda
+const answerPaused = () => !!(window.AnswerMode && window.AnswerMode.active);
 
 let accounts = [];
 // Batas jumlah akun di aplikasi: Free = RelayCore.FREE_LIMITS.maxAccounts (3) + akun tambahan dari paket (Tambahan akun +3 per paket, VIP +6). Mode dev = tanpa batas.
@@ -1047,7 +1049,10 @@ function initTools() {
   // 🧩 = pasang file skill ke semua akun (popup ada di skillpush.js)
   const skillBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🧩', title: 'Pasang skill ke semua akun', 'aria-label': 'Pasang skill ke semua akun',
     onclick: () => { if (window.SkillPush && window.SkillPush.open) window.SkillPush.open(); else toast('Fitur pasang skill belum termuat. Pasang APK terbaru.'); } });
-  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn, skillBtn);
+  // 🎯 = Mode Jawab: satu akun, jendela transparan di atas aplikasi lain, fitur lain dijeda (answer.js)
+  const answerBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🎯', title: 'Mode Jawab: satu akun, jendela transparan', 'aria-label': 'Buka Mode Jawab',
+    onclick: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } });
+  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn, skillBtn, answerBtn);
   s.after(tools);
   tools.after(autoHint);
   // Petunjuk cek pertama: teks tanpa latar + panah ke tombol Cek akun. Hilang selamanya setelah cek pertama selesai.
@@ -1179,7 +1184,7 @@ function freeUp(a) {
 // Limit sudah reset: jalankan Continue otomatis (tanpa konfirmasi), beri info, lalu status jadi Free.
 // why: 'timer' = hitung mundur selesai, 'page' = chat menampilkan "You can try again now"
 async function autoResume(a, why) {
-  if (a.status !== 'working') return;
+  if (a.status !== 'working' || answerPaused()) return;
   // Satu browser dibuka pada satu waktu. Akun lain menunggu giliran (dicoba lagi di tick berikutnya).
   if (resumeBusy || checking) return;
   if (Date.now() - (resumeAt.get(a.id) || 0) < RESUME_GUARD) return;
@@ -1226,7 +1231,7 @@ async function autoResume(a, why) {
 // Akun yang hitung mundurnya sudah habis -> auto-continue + Free. Hanya saat app terlihat,
 // supaya browser tidak dibuka dari latar belakang. Kalau app tertutup, notifikasi yang memicunya.
 function checkDue() {
-  if (document.hidden || resumeBusy || checking) return;
+  if (document.hidden || resumeBusy || checking || answerPaused()) return;
   const now = Date.now();
   for (const a of accounts.slice()) {
     if (a.status === 'working' && a.resetAt && Date.parse(a.resetAt) <= now) {
@@ -1278,6 +1283,7 @@ function refreshChecking() {
 async function runChecks(list, opts = {}) {
   const G = P.GeckoBrowser;
   if (!native || !G || !G.check) { if (!opts.auto) toast('Cek akun hanya jalan di aplikasi Android.'); return false; }
+  if (answerPaused()) { if (!opts.auto) toast('Mode Jawab aktif. Matikan dulu untuk mengecek akun.'); return false; }
   if (checking) { if (!opts.auto) toast('Pengecekan lain masih berjalan.'); return false; }
   if (!list.length) { if (!opts.auto) toast('Belum ada akun.'); return false; }
   list = dropLimited(list, opts);
@@ -1644,7 +1650,9 @@ const BAIT_WHY = {
 function baitWhy(text) {
   const m = /^why:(\S+)(.*)$/.exec(text || '');
   if (!m) return '';
-  return (BAIT_WHY[m[1]] ? BAIT_WHY[m[1]] + ((m[1] === 'silent' || m[1] === 'timeout') ? m[2] : '') : '') || (m[1] === 'error' ? `error skrip${m[2]}` : m[1]);
+  // Kegagalan kirim / lampiran / hapus: sertakan keadaan halaman (tombol kirim, status API hapus) supaya penyebabnya terbaca di log
+  const detail = /^(not-submitted|delete-failed|attach-|text-not-inserted|no-composer)/.test(m[1]) ? ' · ' + m[2].trim().slice(0, 260) : '';
+  return (BAIT_WHY[m[1]] ? BAIT_WHY[m[1]] + ((m[1] === 'silent' || m[1] === 'timeout') ? m[2] : detail) : '') || (m[1] === 'error' ? `error skrip${m[2]}` : m[1] + detail);
 }
 
 // Pasang hasil pancingan ke akun: limit -> status Limit (+ jam reset dari teks), free -> limit dianggap selesai
@@ -1674,6 +1682,7 @@ function applyBait(a, state, text) {
 async function runBaitCycle(list, opts = {}) {
   const G = P.GeckoBrowser;
   if (!native || !G || !G.bait || !G.check) return runChecks(list, opts);   // APK lama tanpa pancingan: cek biasa
+  if (answerPaused()) { if (!opts.auto) toast('Mode Jawab aktif. Matikan dulu untuk memancing akun.'); return false; }
   if (checking) { if (!opts.auto) toast('Pengecekan lain masih berjalan.'); return false; }
   if (!list.length) return false;
   list = dropLimited(list, opts);
@@ -2236,6 +2245,7 @@ function tick() {
     const root = cards.get(a.id);
     if (root) live(root, a);
   }
+  if (answerPaused()) { updateAutoHint(); return; }   // Mode Jawab: tidak ada cek, jadwal, atau continue otomatis
   checkDue();
   runScheduledTriggers();
   maybeAutoCheck();
