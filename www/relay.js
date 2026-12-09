@@ -943,7 +943,7 @@
   async function showLog(name) {
     const t = (await fs.read(jp(name, 'State/log.jsonl'))) || '';
     const tl = RC.timeLines(await loadJob(name), Date.now());
-    const rows = t.split('\n').filter(Boolean).slice(-40).reverse().map((l) => {
+    const rows = t.split('\n').filter(Boolean).slice(-400).reverse().map((l) => {
       try {
         const o = JSON.parse(l);
         const { t: at, ev, ...rest } = o;
