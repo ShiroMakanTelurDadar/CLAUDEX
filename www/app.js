@@ -1049,10 +1049,8 @@ function initTools() {
   // 🧩 = pasang file skill ke semua akun (popup ada di skillpush.js)
   const skillBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🧩', title: 'Pasang skill ke semua akun', 'aria-label': 'Pasang skill ke semua akun',
     onclick: () => { if (window.SkillPush && window.SkillPush.open) window.SkillPush.open(); else toast('Fitur pasang skill belum termuat. Pasang APK terbaru.'); } });
-  // 🎯 = Mode Jawab: satu akun, jendela transparan di atas aplikasi lain, fitur lain dijeda (answer.js)
-  const answerBtn = el('button', { type: 'button', class: 'tbtn sq', text: '🎯', title: 'Mode Jawab: satu akun, jendela transparan', 'aria-label': 'Buka Mode Jawab',
-    onclick: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } });
-  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn, skillBtn, answerBtn);
+  // Mode Jawab dibuka dari tombol ikon aplikasi di kanan bawah (tahan 0,5 detik, ikon 💬): lihat chat.js dan answer.js
+  const tools = el('div', { class: 'tools' }, checkBtn, autoSel, baitRunBtn, quietBtn, skillBtn);
   s.after(tools);
   tools.after(autoHint);
   // Petunjuk cek pertama: teks tanpa latar + panah ke tombol Cek akun. Hilang selamanya setelah cek pertama selesai.
