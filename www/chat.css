@@ -142,6 +142,17 @@ html[data-theme="lite"] .cpmsg.wait { animation: none; }
 .pghandle img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; display: block; }
 .pghandle.held { opacity: 1; transform: scale(.92); transition: none; }
 /* Lapisan pelindung: aktif selama tombol disentuh dan sesaat sesudahnya, menutup semua tombol di halaman utama */
+/* Dua pilihan yang muncul dari tombol saat ditahan: keluar bergantian dari pusat tombol, membesar dan menjadi terlihat (seperti Home / Refresh di akun Claude) */
+.pgact {
+  position: fixed; z-index: 25; width: 48px; height: 48px; padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 24px; line-height: 1;
+  border: 2px solid var(--sky, #5cc8ff); background: rgba(var(--ink-rgb), .88); box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
+  opacity: 0; pointer-events: none; transform: translate(0, 0) scale(.4);
+  transition: transform .22s cubic-bezier(0, 0, .2, 1), opacity .22s cubic-bezier(0, 0, .2, 1), box-shadow .12s ease;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.pgact.show { opacity: 1; pointer-events: auto; transform: translate(var(--dx, 0), var(--dy, 0)) scale(1); }
+.pgact.show.hot { transform: translate(var(--dx, 0), var(--dy, 0)) scale(1.18); box-shadow: 0 0 0 3px rgba(var(--sky-rgb), .45), 0 4px 14px rgba(0, 0, 0, .5); }
+body.chat-open .pgact { display: none; }
 .pgshield { position: fixed; inset: 0; z-index: 23; display: none; touch-action: none; background: transparent; }
 .pgshield.on { display: block; }
 body.chat-open .pghandle, body.chat-open .pgshield:not(.keep) { display: none; }
