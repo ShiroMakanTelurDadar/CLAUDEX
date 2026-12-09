@@ -208,10 +208,11 @@
       phase('kirim:tunggu-tombol' + (attempt ? '#' + (attempt + 1) : ''));
       const t0 = Date.now();
       // Dengan lampiran, tombol yang ada tapi nonaktif ditunggu sampai 60 detik. Kalau tombol kirim tidak ada sama sekali (tampilan berubah), jangan menunggu lama.
-      let b = await waitFor(() => sendBtn() || (!sendBtnAny() && Date.now() - t0 > 6000 ? 'none' : null), attempt === 0 ? (hasAttach ? 60000 : 4000) : 10000, 200);
+      // Dengan lampiran, tombol kirim bisa hilang / nonaktif beberapa detik selama lampiran diproses: jangan menganggap "tidak ada" sebelum 45 detik
+      let b = await waitFor(() => sendBtn() || (!sendBtnAny() && Date.now() - t0 > (hasAttach ? 45000 : 6000) ? 'none' : null), attempt === 0 ? (hasAttach ? 60000 : 4000) : (hasAttach ? 45000 : 10000), 200);
       if (b === 'none') b = null;
       phase('kirim:klik' + (attempt ? '#' + (attempt + 1) : ''));
-      if (b) click(b); else if (attempt > 0 || !hasAttach) pressEnter();
+      if (b) click(b); else pressEnter();
       phase('kirim:tunggu-terkirim');
       if (await waitFor(submitted, 4500, 150)) return '';
       if (b) {   // tombol sudah ditekan tapi belum terkirim: coba Enter
@@ -226,7 +227,7 @@
 
   // Versi ekstensi yang benar-benar berjalan: ikut di setiap pesan galat, supaya terlihat kode lama atau baru yang dipakai
   const EXT_VER = (() => { try { return (typeof browser !== 'undefined' && browser.runtime.getManifest().version) || '?'; } catch (_) { return '?'; } })();
-  const where = () => `url=${location.pathname} judul=${(document.title || '').slice(0, 40)} ext=v${EXT_VER} fase=${PHASE}${lastSendErr ? ' sendErr=' + lastSendErr : ''}${lastSendDiag ? ' ' + lastSendDiag : ''}`;
+  const where = () => `url=${location.pathname} judul=${(document.title || '').slice(0, 40)} ext=v${EXT_VER} fase=${PHASE}${lastSendErr ? ' sendErr=' + lastSendErr : ''}${lastSendDiag ? ' ' + lastSendDiag : ''}${delDiag ? ' del=' + delDiag : ''}${attachDiag ? ' lampiran=' + attachDiag : ''}`;
 
   // ---------- Pancingan ----------
   async function stopResponse() {
@@ -289,21 +290,33 @@
   }
 
   // Cara 1: API internal claude.ai. Halaman sudah login, jadi cookie ikut terkirim. Cepat dan tidak bergantung pada tampilan.
+  let attachDiag = '';   // ringkasan percobaan lampiran (ikut di catatan kalau gagal)
+  let delDiag = '';   // status tiap permintaan hapus lewat API (ikut di catatan kalau gagal)
   async function deleteChatApi() {
     const m = /^\/chat\/([0-9a-f-]{36})/i.exec(location.pathname);
-    if (!m) return false;
-    try {
-      const r = await fetch('/api/organizations', { credentials: 'include', headers: { accept: 'application/json' } });
-      if (!r.ok) {
-        return false;
-      }
-      const orgs = await r.json();
-      for (const o of Array.isArray(orgs) ? orgs : []) {
-        if (!o || !o.uuid) continue;
-        const d = await fetch(`/api/organizations/${o.uuid}/chat_conversations/${m[1]}`, { method: 'DELETE', credentials: 'include', headers: { accept: 'application/json' } });
-        if (d.ok) return true;
-      }
-    } catch (e) {
+    if (!m) { delDiag = 'bukan-halaman-chat'; return false; }
+    const init = { credentials: 'include', headers: { accept: 'application/json' } };
+    for (let round = 0; round < 3; round++) {
+      const notes = [];
+      try {
+        const r = await apiGet('/api/organizations', init);
+        if (!r.ok) { notes.push('org=' + r.status); }
+        else {
+          const orgs = await r.json();
+          let all404 = true, any = false;
+          for (const o of Array.isArray(orgs) ? orgs : []) {
+            if (!o || !o.uuid) continue;
+            any = true;
+            const d = await apiGet(`/api/organizations/${o.uuid}/chat_conversations/${m[1]}`, { method: 'DELETE', credentials: 'include', headers: { accept: 'application/json' } });
+            notes.push('del=' + d.status);
+            if (d.ok) { delDiag = ''; return true; }
+            if (d.status !== 404) all404 = false;
+          }
+          if (any && all404) { delDiag = 'sudah-hilang(404)'; return true; }   // chat sudah tidak ada di akun mana pun: tujuan tercapai
+        }
+      } catch (e) { notes.push('err=' + String((e && e.message) || e).slice(0, 80)); }
+      delDiag = `api[${round + 1}] ` + notes.join(',');
+      await sleep(1500 * (round + 1));
     }
     return false;
   }
@@ -565,44 +578,58 @@
   async function attachUploads(list) {
     const files = await readUploadFiles(list);
     if (typeof files === 'string') return files;
+    // Halaman chat harus sudah siap (kolom chat ada) sebelum mencari input file; kalau terlalu cepat, input belum dibuat
+    phase('unggah:tunggu-halaman');
+    if (!(await waitFor(composer, 40000, 300))) { attachDiag = 'composer-tidak-ada'; return 'no-file-input'; }
+    await sleep(800);
     phase('unggah:pasang');
     const dt = new DataTransfer();
     for (const f of files) dt.items.add(f);
-    let input = document.querySelector('input[type="file"]');
-    if (!input) {
-      // Input file sering baru dibuat setelah tombol lampiran ditekan
-      const ab = [...document.querySelectorAll('button')].find((b) => vis(b) && /attach|add files|upload|lampir|unggah|tambah/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
-      if (ab) { try { ab.click(); } catch (_) {} await sleep(600); }
-      input = await waitFor(() => document.querySelector('input[type="file"]'), 8000);
-    }
-    let placed = false;
-    if (input) {
+    // Semua file harus tampil sebagai kartu lampiran (awalan nama, karena nama panjang bisa dipotong di tampilan)
+    const keys = files.map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
+    const seen = () => { const t = (document.body.innerText || '').toLowerCase(); return keys.every((k) => t.includes(k)); };
+    const fileInput = () => document.querySelector('input[type="file"]');   // input file sering tersembunyi: tidak perlu terlihat
+    const attachBtn = () => [...document.querySelectorAll('button')].find((b) => vis(b) && /attach|add files|upload|lampir|unggah|tambah|add content|plus/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
+    // Cara 1: isi input file. Cara 2: jatuhkan file ke kolom chat (drag and drop), ke beberapa elemen sekaligus.
+    const viaInput = () => {
+      const input = fileInput();
+      if (!input) return false;
       try {
         input.files = dt.files;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
-        placed = true;
-      } catch (_) { placed = false; }
-    }
-    // Cadangan: jatuhkan file ke kolom chat seperti drag and drop
+        return true;
+      } catch (_) { return false; }
+    };
     const dropOnto = () => {
-      const t = composer() || document.body;
-      for (const n of ['dragenter', 'dragover', 'drop']) {
-        let ev;
-        try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt; } catch (_2) {} }
-        t.dispatchEvent(ev);
+      const c = composer();
+      const targets = [c, c && c.closest('form, fieldset, [data-testid*="input" i]'), document.querySelector('main'), document.body].filter(Boolean);
+      for (const t of [...new Set(targets)].slice(0, 3)) {
+        for (const n of ['dragenter', 'dragover', 'drop']) {
+          let ev;
+          try { ev = new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: dt }); } catch (_) { ev = new Event(n, { bubbles: true, cancelable: true }); try { ev.dataTransfer = dt; } catch (_2) {} }
+          t.dispatchEvent(ev);
+        }
       }
     };
-    // Semua file harus tampil sebagai kartu lampiran (awalan nama, karena nama panjang bisa dipotong di tampilan)
-    const keys = files.map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
-    const seen = () => { const t = (document.body.innerText || '').toLowerCase(); return keys.every((k) => t.includes(k)); };
-    if (!placed) { dropOnto(); }
-    else if (!(await waitFor(seen, 8000, 300))) { dropOnto(); }
-    if (!input && !placed && !(await waitFor(seen, 8000, 300))) return 'no-file-input';
-    // Tunggu nama file muncul di halaman (kartu lampiran), lalu beri waktu selesai mengunggah
+    // Tiga putaran: tiap putaran mencoba input file (kalau ada, setelah menekan tombol lampiran bila perlu), lalu drop, lalu menunggu kartu muncul
+    let shown = false;
+    for (let round = 0; round < 3 && !shown; round++) {
+      let used = 'none';
+      if (!fileInput()) {
+        const ab = attachBtn();
+        if (ab) { try { ab.click(); } catch (_) {} await sleep(700); }
+        await waitFor(fileInput, 6000, 300);
+        if (ab && !seen()) { try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (_) {} }   // tutup menu lampiran kalau terbuka
+      }
+      if (viaInput()) used = 'input'; else { dropOnto(); used = 'drop'; }
+      shown = !!(await waitFor(seen, 15000, 300));
+      if (!shown && used === 'input') { dropOnto(); shown = !!(await waitFor(seen, 10000, 300)); }
+      attachDiag = `putaran=${round + 1} cara=${used} input=${document.querySelectorAll('input[type="file"]').length} tombol=${attachBtn() ? 1 : 0}`;
+    }
+    if (!shown) return fileInput() ? 'upload-not-shown' : 'no-file-input';
+    // Kartu lampiran tampil: beri waktu selesai mengunggah
     phase('unggah:tunggu-kartu');
-    const shown = await waitFor(seen, 30000, 300);
-    if (!shown) return 'upload-not-shown';
     await waitFor(() => !document.querySelector('[role="progressbar"], [data-testid*="upload" i][data-state="loading"]'), 60000, 500);
     await sleep(1200);
     return '';
@@ -1229,6 +1256,25 @@
     }, 600);
   }
 
+  // ---------- Mode Jawab ----------
+  // Jendela Mode Jawab: tombol Tempel di aplikasi menitipkan teks soal. Skrip ini mengambilnya tiap 400 ms, mengisi kolom chat, dan mengirim.
+  function startAnswerWatcher() {
+    let busy = false;
+    setInterval(async () => {
+      if (busy || document.hidden) return;
+      const r = await send({ type: 'answerCheck' });
+      if (!r || !r.text) return;
+      busy = true;
+      try {
+        const err = await typeAndSend(r.text);
+        await send({ type: 'answerResult', err: err || '' });
+      } catch (e) {
+        await send({ type: 'answerResult', err: String((e && e.message) || e) });
+      }
+      busy = false;
+    }, 400);
+  }
+
   async function main() {
     // Tanda hidup: aplikasi tahu skrip ini benar-benar jalan di halaman (dipakai untuk penjelasan kalau gagal)
     send({ type: 'hello', url: location.href, title: document.title || '', challenge: isChallenge() });
@@ -1250,6 +1296,7 @@
     startReporting();
     if (help.command) sendCommand(help.command);
     startPasteWatcher();
+    if (help.answer) startAnswerWatcher();
   }
 
   main().catch((e) => { send({ type: 'hello', url: location.href, title: 'error: ' + ((e && e.message) || e), challenge: false }); });
