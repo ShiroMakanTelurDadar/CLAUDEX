@@ -43,6 +43,8 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -194,6 +196,46 @@ public class MainActivity extends BridgeActivity {
             i.putExtra("command", call.getString("command", ""));
             getActivity().startActivity(i);
             call.resolve();
+        }
+
+        // Mode Jawab: overlay transparan berisi chat satu akun. Semua fitur lain dijeda selama aktif.
+        @PluginMethod
+        public void answerStart(PluginCall call) {
+            Context c = getContext().getApplicationContext();
+            if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(c)) {
+                call.reject("overlay");
+                return;
+            }
+            AnswerOverlay.start(c, call.getString("accountId", "default"), call.getString("email", ""));
+            try { getActivity().moveTaskToBack(true); } catch (Throwable ignored) { }   // kembali ke aplikasi yang tadi dibuka
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void answerStop(PluginCall call) {
+            AnswerOverlay.stop();
+            call.resolve();
+        }
+
+        @PluginMethod
+        public void answerState(PluginCall call) {
+            JSObject r = new JSObject();
+            r.put("active", AnswerOverlay.sActive);
+            call.resolve(r);
+        }
+
+        static void emitAnswerState(boolean active) {
+            if (sInstance == null) return;
+            JSObject data = new JSObject();
+            data.put("active", active);
+            sInstance.notifyListeners("answerState", data);
+        }
+
+        static void emitAnswerClosed(String why) {
+            if (sInstance == null) return;
+            JSObject data = new JSObject();
+            data.put("why", why);
+            sInstance.notifyListeners("answerClosed", data);
         }
 
         // Simpan teks (backup) sebagai file di folder Download. Android 10+ tanpa izin tambahan.
@@ -1610,6 +1652,11 @@ public class MainActivity extends BridgeActivity {
                     BgScheduler.schedule(app);
                     return;
                 }
+                if (AnswerOverlay.sActive) {
+                    // Mode Jawab aktif: tidak ada cek latar belakang. Coba lagi nanti.
+                    BgScheduler.armAt(app, now + 5 * 60000L, null);
+                    return;
+                }
                 if (force == null && sActivityAlive) {
                     // Aplikasi hidup: jadwal dijalankan oleh aplikasi sendiri. Cek lagi nanti.
                     BgScheduler.armAt(app, now + 5 * 60000L, null);
@@ -1812,6 +1859,336 @@ public class MainActivity extends BridgeActivity {
     }
 
     // Layar browser (mesin Firefox). Tiap akun = contextId sendiri = cookie/login terpisah.
+    // ===== Mode Jawab =====
+    // Jendela overlay transparan (di atas aplikasi lain) berisi chat Claude SATU akun. Selama aktif, semua fitur lain dijeda
+    // (cek akun, pancingan, estafet, cek latar belakang). Isi jendela: bilah atas (geser, transparansi, chat baru, tutup),
+    // halaman claude.ai, dan satu tombol "Tempel & kirim" di bawah. Jendela tidak bisa fokus ke keyboard, jadi keyboard tidak muncul.
+    // Papan klip hanya bisa dibaca aplikasi yang jendelanya fokus (Android 10+): saat tombol ditekan, jendela diberi fokus
+    // sekitar sepersekian detik (tanpa keyboard), teks dibaca, lalu fokus dilepas lagi.
+    public static class AnswerOverlay {
+        static volatile boolean sActive = false;
+        static volatile String sText = "";        // teks yang menunggu diambil content script (sekali pakai)
+        static volatile long sTextAt = 0;
+
+        private static final String PREFS = "answer_mode";
+        private static final String NEW_URL = "https://claude.ai/new";
+        private static final String LABEL = "📋  Tempel & kirim";
+        private static final Handler H = new Handler(Looper.getMainLooper());
+        private static WindowManager sWm;
+        private static LinearLayout sRoot;
+        private static WindowManager.LayoutParams sLp;
+        private static GeckoSession sSession;
+        private static GeckoView sView;
+        private static TextView sPasteBtn, sNewBtn;
+        private static boolean sUsed = false;      // chat sekarang sudah dipakai: tempel berikutnya membuka chat baru
+        private static boolean sNewEach = true;
+        private static boolean sPasting = false;
+        private static volatile boolean sGate = false;   // chat baru sedang dimuat: teks ditahan sampai halaman selesai (halaman lama tidak boleh mengambilnya)
+        private static volatile long sGateAt = 0;
+
+        static void start(final Context ctx, final String accountId, final String email) {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        stopNow();
+                        open(ctx, accountId, email);
+                    } catch (Throwable ex) {
+                        stopNow();
+                        toast(ctx, "Mode Jawab gagal dibuka: " + ex);
+                        GeckoBrowser.emitAnswerClosed("error");
+                    }
+                }
+            });
+        }
+
+        static void stop() {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    boolean was = sActive;
+                    stopNow();
+                    if (was) GeckoBrowser.emitAnswerClosed("stop");
+                }
+            });
+        }
+
+        private static void toast(Context c, String t) {
+            try { Toast.makeText(c, t, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) { }
+        }
+
+        private static GradientDrawable round(int color, float rDp, float d, int stroke) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(color);
+            g.setCornerRadius(rDp * d);
+            if (stroke != 0) g.setStroke((int) Math.max(1, d), stroke);
+            return g;
+        }
+
+        private static TextView tv(Context c, String text, float sp, float d) {
+            TextView t = new TextView(c);
+            t.setText(text);
+            t.setTextSize(sp);
+            t.setTextColor(Color.WHITE);
+            t.setGravity(Gravity.CENTER);
+            return t;
+        }
+
+        private static void open(final Context ctx, String accountId, String email) {
+            final float d = ctx.getResources().getDisplayMetrics().density;
+            final SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            sWm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+            if (sWm == null) throw new IllegalStateException("WindowManager tidak ada");
+            if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) throw new IllegalStateException("izin overlay belum diberikan");
+            if (GeckoActivity.sRuntime == null) GeckoActivity.sRuntime = GeckoRuntime.create(ctx);
+
+            // Satu-satunya sesi yang hidup: sesi tersembunyi sisa pengecekan ditutup dulu
+            GeckoActivity.sCancel = true;
+            GeckoActivity.killStale();
+            GeckoActivity.sCheckAccountId = null;
+            GeckoActivity.sCheckRunning = false;
+            GeckoActivity.sCurrentAccountId = accountId;
+            GeckoActivity.sCurrentEmail = email == null ? "" : email;
+            GeckoActivity.sPendingCommand = "";
+            sText = "";
+            sUsed = false;
+            sPasting = false;
+            sNewEach = sp.getBoolean("newEach", true);
+            float alpha = Math.max(0.2f, Math.min(1f, sp.getFloat("alpha", 0.75f)));
+
+            android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            int w = dm.widthPixels - (int) (16 * d);
+            int h = (int) (dm.heightPixels * 0.55f);
+            int y = Math.max(0, Math.min(dm.heightPixels - (int) (120 * d), sp.getInt("y", (int) (dm.heightPixels * 0.30f))));
+
+            // ----- Bilah atas -----
+            LinearLayout bar = new LinearLayout(ctx);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setBackgroundColor(0xFF0F1B2D);
+            final TextView grip = tv(ctx, "≡", 22f, d);
+            bar.addView(grip, new LinearLayout.LayoutParams((int) (44 * d), (int) (44 * d)));
+            SeekBar seek = new SeekBar(ctx);
+            seek.setMax(80);   // 0..80 -> transparansi jendela 20%..100% terlihat
+            seek.setProgress((int) ((alpha - 0.2f) * 100f));
+            bar.addView(seek, new LinearLayout.LayoutParams(0, (int) (44 * d), 1f));
+            sNewBtn = tv(ctx, sNewEach ? "Baru ✓" : "Baru ✗", 12f, d);
+            sNewBtn.setBackground(round(0xFF16304F, 8, d, 0x887DD3FC));
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams((int) (62 * d), (int) (32 * d));
+            nlp.leftMargin = (int) (4 * d);
+            bar.addView(sNewBtn, nlp);
+            TextView close = tv(ctx, "✕", 18f, d);
+            bar.addView(close, new LinearLayout.LayoutParams((int) (44 * d), (int) (44 * d)));
+
+            // ----- Halaman claude.ai -----
+            sView = new GeckoView(ctx);
+            GeckoSessionSettings st = new GeckoSessionSettings.Builder().contextId(accountId).build();
+            sSession = new GeckoSession(st);
+            sSession.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+                @Override
+                public void onPageStop(GeckoSession session, boolean success) {
+                    sGate = false;
+                }
+            });
+            sSession.open(GeckoActivity.sRuntime);
+            sView.setSession(sSession);
+            sSession.setActive(true);
+
+            // ----- Tombol Tempel (satu-satunya input) -----
+            sPasteBtn = tv(ctx, LABEL, 16f, d);
+            sPasteBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+            sPasteBtn.setBackground(round(0xFF0E7490, 12, d, 0xFF7DD3FC));
+
+            LinearLayout root = new LinearLayout(ctx);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackground(round(0xFF0B1220, 14, d, 0x887DD3FC));
+            root.setClipToOutline(true);
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (44 * d)));
+            root.addView(sView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (52 * d));
+            plp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (8 * d));
+            root.addView(sPasteBtn, plp);
+            sRoot = root;
+
+            // Jendela: tidak fokus (keyboard tidak muncul, aplikasi di belakang tetap aktif); sentuhan di luar jendela diteruskan ke aplikasi di belakang
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    w, h,
+                    Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.y = y;
+            lp.alpha = alpha;
+            sLp = lp;
+            sWm.addView(root, lp);
+            sActive = true;
+
+            // ----- Aksi -----
+            seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar s, int p, boolean user) {
+                    if (!user || sLp == null || sRoot == null) return;
+                    sLp.alpha = 0.2f + p / 100f;
+                    try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                }
+                @Override public void onStartTrackingTouch(SeekBar s) { }
+                @Override
+                public void onStopTrackingTouch(SeekBar s) {
+                    sp.edit().putFloat("alpha", 0.2f + s.getProgress() / 100f).apply();
+                }
+            });
+            grip.setOnTouchListener(new View.OnTouchListener() {
+                private float downY;
+                private int startY;
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    if (sLp == null || sRoot == null) return false;
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downY = e.getRawY();
+                            startY = sLp.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE: {
+                            android.util.DisplayMetrics m = v.getResources().getDisplayMetrics();
+                            sLp.y = Math.max(0, Math.min(m.heightPixels - (int) (80 * m.density), startY + (int) (e.getRawY() - downY)));
+                            try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            sp.edit().putInt("y", sLp.y).apply();
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            });
+            sNewBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sNewEach = !sNewEach;
+                    sNewBtn.setText(sNewEach ? "Baru ✓" : "Baru ✗");
+                    sp.edit().putBoolean("newEach", sNewEach).apply();
+                    toast(ctx, sNewEach ? "Tiap tempel membuka chat baru." : "Tempel dikirim ke chat yang sedang terbuka.");
+                }
+            });
+            // Tahan ✕ tidak perlu: satu ketukan menutup. Jendela hilang, fitur lain jalan lagi.
+            close.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) { stop(); }
+            });
+            sPasteBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) { paste(ctx); }
+            });
+
+            final String first = NEW_URL;
+            GeckoActivity.withExtension(new Runnable() {
+                @Override
+                public void run() {
+                    if (sSession != null) sSession.loadUri(first);
+                }
+            });
+            GeckoBrowser.emitAnswerState(true);
+        }
+
+        private static void setFocusable(boolean on) {
+            if (sLp == null || sRoot == null || sWm == null) return;
+            if (on) sLp.flags = (sLp.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            else sLp.flags = (sLp.flags | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) & ~WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+        }
+
+        private static void paste(final Context ctx) {
+            if (!sActive || sRoot == null || sPasting) return;
+            sPasting = true;
+            final boolean[] done = {false};
+            final android.view.ViewTreeObserver.OnWindowFocusChangeListener[] fl = new android.view.ViewTreeObserver.OnWindowFocusChangeListener[1];
+            final Runnable finish = new Runnable() {
+                @Override
+                public void run() {
+                    if (done[0]) return;
+                    done[0] = true;
+                    try { if (sRoot != null && fl[0] != null) sRoot.getViewTreeObserver().removeOnWindowFocusChangeListener(fl[0]); } catch (Throwable ignored) { }
+                    String t = readClip(ctx);
+                    setFocusable(false);   // fokus dilepas lagi: aplikasi di belakang aktif kembali
+                    sPasting = false;
+                    deliver(ctx, t);
+                }
+            };
+            fl[0] = new android.view.ViewTreeObserver.OnWindowFocusChangeListener() {
+                @Override
+                public void onWindowFocusChanged(boolean hasFocus) {
+                    if (hasFocus) H.post(finish);
+                }
+            };
+            try { sRoot.getViewTreeObserver().addOnWindowFocusChangeListener(fl[0]); } catch (Throwable ignored) { }
+            setFocusable(true);
+            H.postDelayed(finish, 700);   // cadangan kalau sinyal fokus tidak datang
+        }
+
+        private static String readClip(Context ctx) {
+            try {
+                ClipboardManager cb = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData cd = cb == null ? null : cb.getPrimaryClip();
+                if (cd != null && cd.getItemCount() > 0) {
+                    CharSequence cs = cd.getItemAt(0).coerceToText(ctx);
+                    return cs == null ? "" : cs.toString().trim();
+                }
+            } catch (Throwable ignored) { }
+            return "";
+        }
+
+        private static void deliver(Context ctx, String text) {
+            if (text == null || text.isEmpty()) {
+                toast(ctx, "Papan klip kosong atau tidak terbaca. Salin soalnya dulu, lalu tekan lagi.");
+                return;
+            }
+            if (text.length() > 30000) text = text.substring(0, 30000);
+            if (sNewEach && sUsed && sSession != null) {
+                sGate = true;
+                sGateAt = System.currentTimeMillis();
+                try { sSession.loadUri(NEW_URL); } catch (Throwable ignored) { sGate = false; }
+            }
+            sUsed = true;
+            sText = text;
+            sTextAt = System.currentTimeMillis();
+            if (sPasteBtn != null) sPasteBtn.setText("⏳  Mengirim...");
+        }
+
+        // Content script mengambil teks sekali pakai (berlaku 90 detik)
+        static String take() {
+            if (!sActive || sText.isEmpty()) return "";
+            if (sGate && System.currentTimeMillis() - sGateAt < 15000L) return "";
+            if (System.currentTimeMillis() - sTextAt > 90000L) { sText = ""; return ""; }
+            String t = sText;
+            sText = "";
+            return t;
+        }
+
+        // Hasil dari content script: err kosong = terkirim
+        static void result(final String err) {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (sPasteBtn != null) sPasteBtn.setText(LABEL);
+                    if (err != null && !err.isEmpty() && sRoot != null) toast(sRoot.getContext(), "Gagal mengirim ke chat: " + err);
+                }
+            });
+        }
+
+        private static void stopNow() {
+            sActive = false;
+            sText = "";
+            sGate = false;
+            sPasting = false;
+            try { if (sWm != null && sRoot != null) sWm.removeViewImmediate(sRoot); } catch (Throwable ignored) { }
+            try { if (sView != null) sView.releaseSession(); } catch (Throwable ignored) { }
+            try { if (sSession != null) sSession.close(); } catch (Throwable ignored) { }
+            sRoot = null; sView = null; sSession = null; sLp = null; sPasteBtn = null; sNewBtn = null;
+        }
+    }
+
     public static class GeckoActivity extends Activity {
         private static final String EXT_URI = "resource://android/assets/public/limitwatch/";
         private static final String EXT_ID = "limitwatch@app.local";
@@ -2249,7 +2626,7 @@ public class MainActivity extends BridgeActivity {
                                     if (sHb.length() > 200) sHb = sHb.substring(0, 200);
                                     sHbAt = SystemClock.uptimeMillis();
                                     sHbN++;
-                                } else if (!"loginHelp".equals(type) && !"getUpload".equals(type) && !"workPartial".equals(type) && !"pageState".equals(type)) {
+                                } else if (!"loginHelp".equals(type) && !"answerCheck".equals(type) && !"getUpload".equals(type) && !"workPartial".equals(type) && !"pageState".equals(type)) {
                                     trail(type);
                                 }
                                 if ("phase".equals(type) || "hb".equals(type)) {
@@ -2265,6 +2642,7 @@ public class MainActivity extends BridgeActivity {
                                     o.put("bait", sCheckAccountId == null || !sReady ? "" : sBaitMode);
                                     // Halaman belum di-refresh: content script diminta menunggu dan bertanya lagi
                                     o.put("wait", sCheckAccountId != null && !sReady);
+                                    o.put("answer", AnswerOverlay.sActive && sCheckAccountId == null);   // sesi ini = jendela Mode Jawab
                                     o.put("baitCmd", sCheckAccountId != null && sReady ? sBaitCmd : "");
                                     o.put("expect", sCheckAccountId != null && sReady ? sBaitExpect : "");
                                     JSONArray upl = new JSONArray();
@@ -2279,6 +2657,14 @@ public class MainActivity extends BridgeActivity {
                                     o.put("uploads", upl);
                                     out = new GeckoResult<>();
                                     out.complete(o.toString());   // String: pasti bisa diserialisasi GeckoView; halaman mem-parse JSON-nya
+                                } else if ("answerCheck".equals(type)) {
+                                    // Mode Jawab: teks soal dari tombol Tempel, sekali pakai
+                                    JSONObject o = new JSONObject();
+                                    o.put("text", AnswerOverlay.take());
+                                    out = new GeckoResult<>();
+                                    out.complete(o.toString());
+                                } else if ("answerResult".equals(type)) {
+                                    AnswerOverlay.result(msg.optString("err", ""));
                                 } else if ("pasteCheck".equals(type)) {
                                     // Tombol Paste email ditekan: beri email akun sekali saja (tidak untuk sesi pengecekan latar belakang)
                                     JSONObject o = new JSONObject();
@@ -2441,6 +2827,13 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void run() {
                     try {
+                    if (AnswerOverlay.sActive) {   // Mode Jawab aktif: semua cek dijeda
+                        JSObject paused = new JSObject();
+                        paused.put("state", "unknown");
+                        paused.put("error", "paused");
+                        cb.done(paused);
+                        return;
+                    }
                     if (sCheckRunning && System.currentTimeMillis() < sRunDeadline) {
                         JSObject busy = new JSObject();
                         busy.put("state", "unknown");
@@ -2557,6 +2950,13 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void run() {
                     try {
+                    if (AnswerOverlay.sActive) {   // Mode Jawab aktif: semua pancingan / estafet dijeda
+                        JSObject paused = new JSObject();
+                        paused.put("state", "fail");
+                        paused.put("error", "paused");
+                        cb.done(paused);
+                        return;
+                    }
                     if (sCheckRunning && System.currentTimeMillis() < sRunDeadline) {
                         JSObject busy = new JSObject();
                         busy.put("state", "fail");
