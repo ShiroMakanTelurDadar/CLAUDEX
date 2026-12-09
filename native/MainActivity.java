@@ -1957,9 +1957,13 @@ public class MainActivity extends BridgeActivity {
             float alpha = Math.max(0.2f, Math.min(1f, sp.getFloat("alpha", 0.75f)));
 
             android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-            int w = dm.widthPixels - (int) (16 * d);
-            int h = (int) (dm.heightPixels * 0.55f);
-            int y = Math.max(0, Math.min(dm.heightPixels - (int) (120 * d), sp.getInt("y", (int) (dm.heightPixels * 0.30f))));
+            // Ukuran dan posisi terakhir diingat (x, y, w, h) dan dijaga tetap di dalam layar
+            final int sw = dm.widthPixels, sh = dm.heightPixels;
+            final int minW = (int) (220 * d), minH = (int) (180 * d);
+            int w = clampI(sp.getInt("w", sw - (int) (16 * d)), minW, sw);
+            int h = clampI(sp.getInt("h", (int) (sh * 0.55f)), minH, sh);
+            int x = clampI(sp.getInt("x", (sw - w) / 2), 0, sw - w);
+            int y = clampI(sp.getInt("y", (int) (sh * 0.30f)), 0, sh - h);
 
             // ----- Bilah atas -----
             LinearLayout bar = new LinearLayout(ctx);
@@ -2005,9 +2009,21 @@ public class MainActivity extends BridgeActivity {
             root.setClipToOutline(true);
             root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (44 * d)));
             root.addView(sView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (52 * d));
-            plp.setMargins((int) (8 * d), (int) (6 * d), (int) (8 * d), (int) (8 * d));
-            root.addView(sPasteBtn, plp);
+            final TextView rzL = tv(ctx, "◣", 22f, d);
+            final TextView rzR = tv(ctx, "◢", 22f, d);
+            rzL.setAlpha(0.85f);
+            rzR.setAlpha(0.85f);
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(rzL, new LinearLayout.LayoutParams((int) (40 * d), (int) (52 * d)));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, (int) (52 * d), 1f);
+            plp.setMargins((int) (2 * d), 0, (int) (2 * d), 0);
+            row.addView(sPasteBtn, plp);
+            row.addView(rzR, new LinearLayout.LayoutParams((int) (40 * d), (int) (52 * d)));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins((int) (4 * d), (int) (4 * d), (int) (4 * d), (int) (6 * d));
+            root.addView(row, rlp);
             sRoot = root;
 
             // Jendela: tidak fokus (keyboard tidak muncul, aplikasi di belakang tetap aktif); sentuhan di luar jendela diteruskan ke aplikasi di belakang
@@ -2016,7 +2032,8 @@ public class MainActivity extends BridgeActivity {
                     Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.x = x;
             lp.y = y;
             lp.alpha = alpha;
             sLp = lp;
@@ -2037,32 +2054,39 @@ public class MainActivity extends BridgeActivity {
                     sp.edit().putFloat("alpha", 0.2f + s.getProgress() / 100f).apply();
                 }
             });
+            // ≡ menggeser jendela ke segala arah (kiri/kanan dan atas/bawah)
             grip.setOnTouchListener(new View.OnTouchListener() {
-                private float downY;
-                private int startY;
+                private float downX, downY;
+                private int startX, startY;
                 @Override
                 public boolean onTouch(View v, MotionEvent e) {
                     if (sLp == null || sRoot == null) return false;
                     switch (e.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
+                            downX = e.getRawX();
                             downY = e.getRawY();
+                            startX = sLp.x;
                             startY = sLp.y;
                             return true;
                         case MotionEvent.ACTION_MOVE: {
                             android.util.DisplayMetrics m = v.getResources().getDisplayMetrics();
-                            sLp.y = Math.max(0, Math.min(m.heightPixels - (int) (80 * m.density), startY + (int) (e.getRawY() - downY)));
+                            sLp.x = clampI(startX + (int) (e.getRawX() - downX), 0, m.widthPixels - sLp.width);
+                            sLp.y = clampI(startY + (int) (e.getRawY() - downY), 0, m.heightPixels - sLp.height);
                             try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
                             return true;
                         }
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
-                            sp.edit().putInt("y", sLp.y).apply();
+                            saveBounds(sp);
                             return true;
                         default:
                             return false;
                     }
                 }
             });
+            // ◣ dan ◢ mengubah ukuran (lebar dan tinggi) dari sudut kiri-bawah / kanan-bawah
+            attachResize(rzL, true, sp);
+            attachResize(rzR, false, sp);
             sNewBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -2090,6 +2114,57 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             GeckoBrowser.emitAnswerState(true);
+        }
+
+        private static int clampI(int v, int lo, int hi) {
+            return Math.max(lo, Math.min(hi, v));
+        }
+
+        private static void saveBounds(SharedPreferences sp) {
+            if (sLp == null) return;
+            sp.edit().putInt("x", sLp.x).putInt("y", sLp.y).putInt("w", sLp.width).putInt("h", sLp.height).apply();
+        }
+
+        // Pegangan ubah ukuran. fromLeft = true: sisi kiri ikut bergeser (lebar berubah ke kiri), tinggi selalu mengikuti jari ke bawah.
+        private static void attachResize(View handle, final boolean fromLeft, final SharedPreferences sp) {
+            handle.setOnTouchListener(new View.OnTouchListener() {
+                private float downX, downY;
+                private int x0, y0, w0, h0;
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    if (sLp == null || sRoot == null) return false;
+                    android.util.DisplayMetrics m = v.getResources().getDisplayMetrics();
+                    int minW = (int) (220 * m.density), minH = (int) (180 * m.density);
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downX = e.getRawX();
+                            downY = e.getRawY();
+                            x0 = sLp.x; y0 = sLp.y; w0 = sLp.width; h0 = sLp.height;
+                            return true;
+                        case MotionEvent.ACTION_MOVE: {
+                            int dx = (int) (e.getRawX() - downX), dy = (int) (e.getRawY() - downY);
+                            int nw, nx = x0;
+                            if (fromLeft) {
+                                nw = clampI(w0 - dx, minW, x0 + w0);
+                                nx = x0 + w0 - nw;
+                            } else {
+                                nw = clampI(w0 + dx, minW, m.widthPixels - x0);
+                            }
+                            sLp.x = nx;
+                            sLp.width = nw;
+                            sLp.height = clampI(h0 + dy, minH, m.heightPixels - y0);
+                            try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            saveBounds(sp);
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            });
         }
 
         private static void setFocusable(boolean on) {
