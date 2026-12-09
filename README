@@ -61,6 +61,16 @@ Status labels on each row:
 | Ready | The limit ended and projects are ready to continue |
 | Resume | A Continue / Try again button was seen in the chat |
 
+### Answer mode (new)
+
+Hold the app-logo button (bottom right) for 0.5 s, then pick **💬** (Answer mode) or **🔮** (relay page). Pick ONE account. A transparent overlay window with that account's Claude chat appears on top of other apps, so you can still see the app behind it.
+
+- **Only a Paste button.** Copy the question in the other app, tap **📋 Tempel & kirim**. The app reads the clipboard, types it into the Claude chat and sends it. No keyboard is ever opened (the window cannot take keyboard focus).
+- **Opacity slider** in the top bar (20% to 100%). The **≡** handle drags the window up and down. **Baru ✓/✗** = every paste starts a new chat (on) or goes to the open chat (off). **✕** closes.
+- **Everything else is paused while it is open:** manual and automatic checks, bait, auto-continue, schedules, background checks and relay projects. A bar at the bottom of the app shows "Mode Jawab aktif" with a Matikan button. Closing the window resumes everything.
+- Needs the permission "Display over other apps" (the same one used for background checks). The app opens that setting if it is missing. Needs the new APK and extension 1.31.
+- **Not tested on a device yet.** Android 10+ lets only the focused window read the clipboard, so the window takes focus for a split second when you tap Paste (no keyboard) and releases it again. If the clipboard still reads empty on your phone, tell me the Android version.
+
 ### Relay projects (new, first version)
 
 Button "📁 Proyek estafet" under the tools row. A project is split into small steps. Each step runs in a NEW chat of the next usable account, so a limit in the middle of a step only costs that step.
@@ -182,6 +192,16 @@ Fitur utama:
 - **Teks halaman bisa berubah.** Deteksi bergantung pada kata-kata di claude.ai. Kalau Claude mengubah kalimatnya, perbarui pola di bagian atas `www/limitwatch/content.js`.
 - **Deteksi Continue / Try again cukup luas.** Tombol apa pun yang terlihat dengan teks persis itu membuat akun hijau, walau tidak ada limit.
 - **Hanya Android arm64.** Build memakai GeckoView untuk perangkat arm64 supaya ukuran APK kecil.
+
+### Mode Jawab (baru)
+
+Tahan tombol ikon aplikasi (kanan bawah) 0,5 detik, lalu pilih **💬** (Mode Jawab) atau **🔮** (halaman estafet). Pilih SATU akun. Jendela overlay transparan berisi chat Claude akun itu muncul di atas aplikasi lain, jadi aplikasi di belakangnya tetap kelihatan.
+
+- **Hanya tombol Tempel.** Salin soal di aplikasi lain, ketuk **📋 Tempel & kirim**. Aplikasi membaca papan klip, mengetiknya ke chat Claude, lalu mengirim. Keyboard tidak pernah dipanggil (jendela tidak bisa mengambil fokus keyboard).
+- **Slider transparansi** di bilah atas (20% sampai 100%). Pegangan **≡** menggeser jendela naik turun. **Baru ✓/✗** = tiap tempel membuka chat baru (aktif) atau masuk ke chat yang terbuka (mati). **✕** menutup.
+- **Semua fitur lain dijeda selama terbuka:** cek manual dan otomatis, pancingan, auto-continue, jadwal, cek latar belakang, dan proyek estafet. Bilah di bawah aplikasi menampilkan "Mode Jawab aktif" dengan tombol Matikan. Setelah jendela ditutup, semuanya jalan lagi.
+- Butuh izin "Tampil di atas aplikasi lain" (sama dengan izin cek latar belakang). Aplikasi membuka pengaturannya kalau izin belum ada. Butuh APK baru dan ekstensi 1.31.
+- **Belum dicoba di perangkat.** Android 10+ hanya mengizinkan jendela yang fokus membaca papan klip, jadi jendela mengambil fokus sepersekian detik saat Paste diketuk (tanpa keyboard) lalu melepasnya lagi. Kalau papan klip tetap terbaca kosong di HP-mu, beri tahu versi Androidnya.
 
 ### Cara pakai
 
