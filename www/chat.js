@@ -872,19 +872,72 @@
     document.body.append(listPage);
   }
 
-  // ---------- Tombol buka halaman estafet (kanan bawah, ikon aplikasi) ----------
-  // Cukup diketuk: daftar proyek estafet terbuka. Selama disentuh dan sesaat sesudahnya, lapisan pelindung menutup seluruh halaman utama
+  // ---------- Tombol ikon aplikasi (kanan bawah): tahan 0,5 detik untuk membuka dua pilihan ----------
+  // 🔮 = halaman Claudex estafet, 💬 = Mode Jawab. Pilihan muncul bergantian dari tombol (gaya tombol Home / Refresh di dalam akun Claude).
+  // Cara pakai: tahan 0,5 detik lalu geser jari ke ikon dan angkat jari, ATAU angkat jari dulu lalu ketuk ikonnya (menu menutup sendiri setelah 4,5 detik).
+  // Ketukan singkat tidak membuka apa-apa. Selama disentuh dan sesaat sesudahnya, lapisan pelindung menutup seluruh halaman utama
   // supaya tidak ada tombol / kartu di belakangnya yang ikut tertekan (termasuk klik susulan setelah jari diangkat).
+  const HOLD_MS = 500;       // lama menahan sebelum pilihan muncul
+  const MENU_IDLE_MS = 4500; // menu terbuka tanpa disentuh: menutup sendiri
+  const ACT_DIST = 72;       // jarak ikon dari tombol (px)
   function buildHandle() {
     if (document.getElementById('pgHandle')) return;
-    const h = el('button', { id: 'pgHandle', type: 'button', class: 'pghandle', 'aria-label': 'Buka halaman estafet' }, el('img', { src: 'assets/logo-icon.png', alt: '', draggable: 'false' }));
+    const h = el('button', { id: 'pgHandle', type: 'button', class: 'pghandle', 'aria-label': 'Tahan untuk membuka Claudex estafet atau Mode Jawab' }, el('img', { src: 'assets/logo-icon.png', alt: '', draggable: 'false' }));
     const shield = el('div', { id: 'pgShield', class: 'pgshield' });
-    document.body.append(shield, h);
+    // dx, dy = arah ikon dari pusat tombol; delay = jeda munculnya (ms)
+    const ACTS = [
+      { key: 'estafet', icon: '🔮', label: 'Claudex estafet', dx: 0, dy: -1, delay: 0, run: () => openList() },
+      { key: 'jawab', icon: '💬', label: 'Mode Jawab', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
+    ];
+    const actEls = ACTS.map((a) => {
+      const b = el('button', { type: 'button', class: 'pgact', 'aria-label': a.label, title: a.label, text: a.icon });
+      b.dataset.act = a.key;
+      return b;
+    });
+    document.body.append(shield, ...actEls, h);
 
-    let d = null;   // { id, x0, y0 }
-    let holdT = 0;
-    const hold = (ms) => { shield.classList.add('on', 'keep'); clearTimeout(holdT); holdT = setTimeout(() => shield.classList.remove('on', 'keep'), ms); };
+    let d = null;      // { id, x0, y0 }
+    let holdT = 0, pressT = 0, idleT = 0;
+    let menuOpen = false;
+    const hold = (ms) => { shield.classList.add('on', 'keep'); clearTimeout(holdT); holdT = setTimeout(() => { if (!menuOpen) shield.classList.remove('on', 'keep'); }, ms); };
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    const hot = (key) => actEls.forEach((b) => b.classList.toggle('hot', b.dataset.act === key));
+
+    function openMenu() {
+      if (menuOpen) return;
+      menuOpen = true;
+      shield.classList.add('on', 'keep');
+      const r = h.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      ACTS.forEach((a, i) => {
+        const b = actEls[i];
+        b.style.left = (cx - 24) + 'px';
+        b.style.top = (cy - 24) + 'px';
+        b.style.setProperty('--dx', a.dx * ACT_DIST + 'px');
+        b.style.setProperty('--dy', a.dy * ACT_DIST + 'px');
+        b.style.transitionDelay = a.delay + 'ms';
+        b.classList.add('show');
+      });
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+      armIdle();
+    }
+    function closeMenu() {
+      if (!menuOpen) return;
+      menuOpen = false;
+      clearTimeout(idleT);
+      hot('');
+      actEls.forEach((b, i) => { b.style.transitionDelay = (i * 30) + 'ms'; b.classList.remove('show'); });
+      hold(500);
+    }
+    function armIdle() { clearTimeout(idleT); idleT = setTimeout(closeMenu, MENU_IDLE_MS); }
+    function pick(key) {
+      const a = ACTS.find((x) => x.key === key);
+      if (!a) return;
+      closeMenu();
+      setTimeout(() => a.run(), 120);   // beri waktu animasi menutup mulai, lalu buka halamannya
+    }
+    const under = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); const b = t && t.closest && t.closest('.pgact'); return b ? b.dataset.act : ''; };
+
     h.addEventListener('pointerdown', (e) => {
       if (d || topPage() || swipeBlocked(h)) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -892,26 +945,46 @@
       try { h.setPointerCapture(e.pointerId); } catch (_) {}
       hold(5000);
       h.classList.add('held');
+      clearTimeout(pressT);
+      pressT = setTimeout(() => { if (d && !menuOpen) { h.classList.remove('held'); openMenu(); } }, HOLD_MS);
       stop(e);
     });
-    h.addEventListener('pointermove', (e) => { if (d && e.pointerId === d.id) stop(e); });
+    h.addEventListener('pointermove', (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      stop(e);
+      if (menuOpen) { hot(under(e)); armIdle(); }
+      else if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 24) clearTimeout(pressT);   // digeser sebelum 0,5 detik: bukan tahan
+    });
     const finish = (e, cancelled) => {
       if (!d || e.pointerId !== d.id) return;
       const s = d; d = null;
+      clearTimeout(pressT);
       try { h.releasePointerCapture(s.id); } catch (_) {}
       h.classList.remove('held');
       hold(500);   // klik susulan setelah jari diangkat jatuh ke lapisan ini, bukan ke tombol di belakangnya
       stop(e);
-      const moved = Math.hypot(e.clientX - s.x0, e.clientY - s.y0) > 24;
-      if (!cancelled && !moved) openList();
+      if (menuOpen) {
+        const k = cancelled ? '' : under(e);
+        if (k) pick(k); else { hot(''); armIdle(); }   // jari diangkat di tempat lain: menu tetap terbuka, ikonnya bisa diketuk
+        return;
+      }
+      if (!cancelled && Math.hypot(e.clientX - s.x0, e.clientY - s.y0) <= 24) toast('Tahan 0,5 detik untuk memilih 🔮 atau 💬', 2200);
     };
     h.addEventListener('pointerup', (e) => finish(e, false));
     h.addEventListener('pointercancel', (e) => finish(e, true));
     h.addEventListener('click', stop);
     h.addEventListener('contextmenu', (e) => e.preventDefault());
-    shield.addEventListener('click', stop);
-    shield.addEventListener('pointerdown', stop);
+    actEls.forEach((b) => {
+      b.addEventListener('click', (e) => { stop(e); if (menuOpen) pick(b.dataset.act); });
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
+    // Ketuk di luar ikon saat menu terbuka: menu menutup
+    shield.addEventListener('click', (e) => { stop(e); closeMenu(); });
+    shield.addEventListener('pointerdown', (e) => { stop(e); if (menuOpen) closeMenu(); });
     shield.addEventListener('pointerup', stop);
+    // Halaman lain terbuka (estafet, modal, dll.): menu ikut menutup
+    new MutationObserver(() => { if (menuOpen && (document.body.classList.contains('chat-open') || document.querySelector('#modal, #auth, .ansmodal'))) closeMenu(); })
+      .observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true });
   }
   buildHandle();
 
