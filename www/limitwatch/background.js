@@ -5,11 +5,11 @@ browser.runtime.onMessage.addListener((msg) => {
     browser.runtime.sendNativeMessage('browser', msg).catch(() => {});
     return undefined;
   }
-  if (msg.type === 'commandDone' || msg.type === 'baitResult' || msg.type === 'hello' || msg.type === 'workPartial') {
+  if (msg.type === 'commandDone' || msg.type === 'answerResult' || msg.type === 'baitResult' || msg.type === 'hello' || msg.type === 'workPartial') {
     browser.runtime.sendNativeMessage('browser', msg).catch(() => {});
     return undefined;
   }
-  if (msg.type === 'loginHelp' || msg.type === 'pasteCheck' || msg.type === 'getUpload' || msg.type === 'dlChunk') {
+  if (msg.type === 'loginHelp' || msg.type === 'pasteCheck' || msg.type === 'answerCheck' || msg.type === 'getUpload' || msg.type === 'dlChunk') {
     // Jawaban native (email akun dan command Continue) dikembalikan ke content script
     return browser.runtime.sendNativeMessage('browser', msg).catch((e) => ({ error: String((e && e.message) || e) }));
   }
