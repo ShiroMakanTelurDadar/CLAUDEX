@@ -120,24 +120,26 @@
   // Daftar chat disimpan di _chats/registry.json: { idAkun: [{url, at, project, fails}] }.
   const CHAT_RE = /^https:\/\/claude\.ai\/chat\/[0-9a-f-]{36}/i;
   async function loadReg() { try { const t = await fs.read('_chats/registry.json'); return t ? JSON.parse(t) : {}; } catch (_) { return {}; } }
-  async function trimChats(run, a, url, project) {
+  // registerOnly = hanya catat chat di daftar, jangan hapus sekarang (hapus di antara tahap memakan 1 sampai 7 menit per tahap; dihapus sekali setelah proyek selesai)
+  async function trimChats(run, a, url, project, registerOnly) {
     const G = g();
     const reg = await loadReg();
     const list = reg[a.id] = reg[a.id] || [];
     const m = CHAT_RE.exec(url || '');
     if (m && !list.some((x) => x.url === m[0])) list.push({ url: m[0], at: Date.now(), project, fails: 0 });
     list.sort((x, y) => x.at - y.at);
+    if (registerOnly) { await fs.write('_chats/registry.json', JSON.stringify(reg)); return; }
     while (list.length > KEEP_CHATS && !run.cancel) {
       const old = list[0];
       let dr;
-      try { dr = await G.bait({ accountId: a.id, url: old.url, mode: 'delete', timeoutMs: 150000 }); }
+      try { dr = await G.bait({ accountId: a.id, url: old.url, mode: 'delete', timeoutMs: 60000 }); }
       catch (e) { dr = { state: 'fail' }; }
       if (dr.error === 'cancel' || dr.error === 'busy' || run.cancel) break;
       if (dr.state === 'deleted') { list.shift(); await logEv(project, 'chat-del', { account: a.name }); continue; }
       // Gagal (mis. chat sudah dihapus manual, atau halaman belum siap): coba lagi di langkah berikutnya, menyerah setelah 3 kali
       old.fails = (old.fails || 0) + 1;
       await logEv(project, 'chat-del-fail', { account: a.name, try: old.fails, why: typeof baitWhy === 'function' ? baitWhy(dr.text) : '' });
-      if (old.fails >= 3) { list.shift(); continue; }
+      if (old.fails >= 2) { list.shift(); continue; }
       break;
     }
     await fs.write('_chats/registry.json', JSON.stringify(reg));
@@ -255,6 +257,7 @@
   }
 
   async function runJob(name) {
+    if (window.AnswerMode && window.AnswerMode.active) { toast('Mode Jawab aktif. Estafet dijeda; matikan Mode Jawab dulu.', 5000); return; }
     if (running) { toast('Ada proyek lain yang sedang berjalan.'); return; }
     const G = g();
     if (!ready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
@@ -304,6 +307,12 @@
         job.status = 'done'; await saveJob(job);
         { const v = RC.timerView(job, Date.now()); await logEv(name, 'done', v ? { total: v.total, work: v.work, wait: v.wait } : {}); }
         if (!job.doneNotified) await notifyNow(`Proyek "${name}" selesai`, 'Semua tahap sudah dikerjakan. Zip terakhir = hasil akhir.', name);
+        // Hapus chat lama sekali di akhir (waktunya tidak masuk total proyek)
+        for (const id of job.pool || []) {
+          const pa = accounts.find((x) => x.id === id);
+          if (!pa || run.cancel) continue;
+          try { await trimChats(run, pa, '', name); } catch (_) { /* abaikan */ }
+        }
         return;
       }
       const cond = await deviceOk();
@@ -373,7 +382,7 @@
         await logEv(name, 'native-chain', { steps: (ch.done || []).length, finished: !!ch.finished, why: ch.why || '' });
         if (res.state === 'chain-handback') {
           await saveJob(job);
-          if (ch.lastUrl) { try { await trimChats(run, a, ch.lastUrl, name); } catch (e) { await logEv(name, 'trim-err', { msg: String((e && e.message) || e).slice(0, 120) }); } }
+          if (ch.lastUrl) { try { await trimChats(run, a, ch.lastUrl, name, true); } catch (e) { await logEv(name, 'trim-err', { msg: String((e && e.message) || e).slice(0, 120) }); } }
           if (run.cancel) break;
           renderList();
           continue;
@@ -392,7 +401,7 @@
       }
       const verdict = await handleResult(job, cur, tag, a, res, skip, fails);
       await saveJob(job);
-      if (res.state !== 'loggedout') { const tt = Date.now(); try { await trimChats(run, a, res.url, name); } catch (e) { await logEv(name, 'trim-err', { msg: String((e && e.message) || e).slice(0, 120) }); } await logEv(name, 'trim', { account: a.name, ms: Date.now() - tt }); }
+      if (res.state !== 'loggedout') { const tt = Date.now(); try { await trimChats(run, a, res.url, name, true); } catch (e) { await logEv(name, 'trim-err', { msg: String((e && e.message) || e).slice(0, 120) }); } await logEv(name, 'trim', { account: a.name, ms: Date.now() - tt }); }
       if (verdict === 'stop') { renderList(); return; }
     }
     if (run.cancel) {
