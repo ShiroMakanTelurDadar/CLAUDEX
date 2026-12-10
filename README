@@ -63,13 +63,16 @@ Status labels on each row:
 
 ### Answer mode (new)
 
-Hold the app-logo button (bottom right) for 0.5 s, then pick **💬** (Answer mode) or **🔮** (relay page). Pick ONE account. A transparent overlay window with that account's Claude chat appears on top of other apps, so you can still see the app behind it.
+Hold the app-logo button (bottom right) for 0.5 s, then pick **💬** (Answer mode) or **🔮** (relay page). Pick ONE account. There is no chat window any more: a small **▶** button appears in the top-left corner of the screen, on top of any app.
 
-- **Only a Paste button.** Copy the question in the other app, tap **📋 Tempel & kirim**. The app reads the clipboard, types it into the Claude chat and sends it. No keyboard is ever opened (the window cannot take keyboard focus).
-- **Opacity slider** in the top bar (20% to 100%). The **≡** handle drags the window anywhere (up, down, left, right). The **◣** and **◢** handles beside the Paste button resize it (width and height; ◣ grows to the left, ◢ to the right). Position and size are remembered. **Baru ✓/✗** = every paste starts a new chat (on) or goes to the open chat (off). **✕** closes.
-- **Everything else is paused while it is open:** manual and automatic checks, bait, auto-continue, schedules, background checks and relay projects. A bar at the bottom of the app shows "Mode Jawab aktif" with a Matikan button. Closing the window resumes everything.
-- Needs the permission "Display over other apps" (the same one used for background checks). The app opens that setting if it is missing. Needs the new APK and extension 1.31.
-- **Not tested on a device yet.** Android 10+ lets only the focused window read the clipboard, so the window takes focus for a split second when you tap Paste (no keyboard) and releases it again. If the clipboard still reads empty on your phone, tell me the Android version.
+- **Tap ▶:** the app reads the question text on screen, sends it to Claude (invisible session of the chosen account) and draws a **bubble over the correct choice** only (like the filled B circle in a quiz app). The button shows … while the AI works and ! on an error.
+- **Hold ▶ for 1 second:** Answer mode turns off (short vibration). The ▶ button can also be dragged; its position is remembered.
+- **Opacity slider** (10% to 100%) in the Answer mode dialog and in the bar at the bottom of the app. It changes the ▶ button and the bubble together, live.
+- The bubble follows the choice when the page scrolls and disappears when the question changes or you leave the app.
+- **Everything else is paused while it is on:** manual and automatic checks, bait, auto-continue, schedules, background checks and relay projects.
+- **Two permissions:** "Display over other apps" (hidden Claude session) and the Accessibility service **Claudex Mode Jawab** (reads the screen text, draws the button and bubble). Turn the service on in Settings > Accessibility. On Android 13+ a sideloaded app may show it greyed out: App info > ⋮ > "Allow restricted settings". The dialog has buttons for both.
+- One Claude chat is reused for 6 questions, then a new chat starts. Needs the new APK and extension 1.32.
+- **Limit:** it reads what the other app exposes to Accessibility. If an app draws its question as an image or hides it from Accessibility, nothing is read ("Teks layar tidak terbaca"). **Not tested on a device yet.**
 
 ### Relay projects (new, first version)
 
@@ -195,13 +198,16 @@ Fitur utama:
 
 ### Mode Jawab (baru)
 
-Tahan tombol ikon aplikasi (kanan bawah) 0,5 detik, lalu pilih **💬** (Mode Jawab) atau **🔮** (halaman estafet). Pilih SATU akun. Jendela overlay transparan berisi chat Claude akun itu muncul di atas aplikasi lain, jadi aplikasi di belakangnya tetap kelihatan.
+Tahan tombol ikon aplikasi (kanan bawah) 0,5 detik, lalu pilih **💬** (Mode Jawab) atau **🔮** (halaman estafet). Pilih SATU akun. Tidak ada jendela chat lagi: tombol kecil **▶** muncul di pojok kiri atas layar, di atas aplikasi apa pun.
 
-- **Hanya tombol Tempel.** Salin soal di aplikasi lain, ketuk **📋 Tempel & kirim**. Aplikasi membaca papan klip, mengetiknya ke chat Claude, lalu mengirim. Keyboard tidak pernah dipanggil (jendela tidak bisa mengambil fokus keyboard).
-- **Slider transparansi** di bilah atas (20% sampai 100%). Pegangan **≡** menggeser jendela naik turun. **Baru ✓/✗** = tiap tempel membuka chat baru (aktif) atau masuk ke chat yang terbuka (mati). **✕** menutup.
-- **Semua fitur lain dijeda selama terbuka:** cek manual dan otomatis, pancingan, auto-continue, jadwal, cek latar belakang, dan proyek estafet. Bilah di bawah aplikasi menampilkan "Mode Jawab aktif" dengan tombol Matikan. Setelah jendela ditutup, semuanya jalan lagi.
-- Butuh izin "Tampil di atas aplikasi lain" (sama dengan izin cek latar belakang). Aplikasi membuka pengaturannya kalau izin belum ada. Butuh APK baru dan ekstensi 1.31.
-- **Belum dicoba di perangkat.** Android 10+ hanya mengizinkan jendela yang fokus membaca papan klip, jadi jendela mengambil fokus sepersekian detik saat Paste diketuk (tanpa keyboard) lalu melepasnya lagi. Kalau papan klip tetap terbaca kosong di HP-mu, beri tahu versi Androidnya.
+- **Ketuk ▶:** aplikasi membaca teks soal di layar, mengirimnya ke Claude (sesi tak terlihat dari akun yang dipilih), lalu menggambar **gelembung di atas pilihan yang benar** saja (seperti lingkaran B yang terisi di aplikasi kuis). Tombol menampilkan … saat AI bekerja dan ! kalau gagal.
+- **Tahan ▶ 1 detik:** Mode Jawab mati (getar singkat). Tombol ▶ juga bisa digeser; posisinya diingat.
+- **Slider keburaman** (10% sampai 100%) ada di dialog Mode Jawab dan di bilah bawah aplikasi. Mengubah tombol ▶ dan gelembung sekaligus, langsung berlaku.
+- Gelembung ikut bergeser kalau halaman digulir, dan hilang kalau soal berganti atau kamu keluar dari aplikasinya.
+- **Semua fitur lain dijeda selama aktif:** cek manual dan otomatis, pancingan, auto-continue, jadwal, cek latar belakang, dan proyek estafet.
+- **Dua izin:** "Tampil di atas aplikasi lain" (sesi Claude tersembunyi) dan layanan Aksesibilitas **Claudex Mode Jawab** (membaca teks layar, menggambar tombol dan gelembung). Nyalakan layanannya di Pengaturan > Aksesibilitas. Di Android 13+ aplikasi dari luar Play Store bisa tampil abu-abu: Info aplikasi > ⋮ > "Izinkan setelan terbatas". Dialognya punya tombol untuk keduanya.
+- Satu chat Claude dipakai untuk 6 soal, lalu chat baru. Butuh APK baru dan ekstensi 1.32.
+- **Batas:** yang dibaca hanya teks yang dibuka aplikasi lain ke Aksesibilitas. Kalau soalnya berupa gambar atau disembunyikan dari Aksesibilitas, tidak ada yang terbaca ("Teks layar tidak terbaca"). **Belum dicoba di perangkat.**
 
 ### Cara pakai
 
