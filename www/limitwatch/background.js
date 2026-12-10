@@ -5,7 +5,7 @@ browser.runtime.onMessage.addListener((msg) => {
     browser.runtime.sendNativeMessage('browser', msg).catch(() => {});
     return undefined;
   }
-  if (msg.type === 'commandDone' || msg.type === 'answerResult' || msg.type === 'baitResult' || msg.type === 'hello' || msg.type === 'workPartial') {
+  if (msg.type === 'commandDone' || msg.type === 'answerResult' || msg.type === 'answerReply' || msg.type === 'baitResult' || msg.type === 'hello' || msg.type === 'workPartial') {
     browser.runtime.sendNativeMessage('browser', msg).catch(() => {});
     return undefined;
   }
