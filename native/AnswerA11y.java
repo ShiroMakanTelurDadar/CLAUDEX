@@ -37,8 +37,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // Mode Jawab: layanan Aksesibilitas yang (1) membaca teks di layar aplikasi lain, (2) menampilkan tombol ▶ kecil di pojok kiri atas,
-// dan (3) menggambar gelembung di atas pilihan jawaban yang dipilih AI. Tidak ada jendela chat: Claude bekerja di sesi tak terlihat
-// (MainActivity.AnswerOverlay). Tombol ▶: ketuk = jawab soal di layar, tahan 1 detik = keluar dari Mode Jawab.
+// dan (3) menggambar gelembung di atas pilihan jawaban yang dipilih AI. Claude bekerja di sesi tak terlihat
+// (MainActivity.AnswerOverlay); tombol 💬 membuka layar chat melayang yang bisa digeser dan diubah ukurannya. Tombol ▶: ketuk = jawab soal di layar, tahan 1 detik = keluar dari Mode Jawab.
 // Layanan ini harus dinyalakan sendiri oleh pengguna di Pengaturan > Aksesibilitas.
 public class AnswerA11y extends AccessibilityService {
     static volatile AnswerA11y sInstance;
@@ -46,6 +46,7 @@ public class AnswerA11y extends AccessibilityService {
     interface Host {
         void onTap();    // ▶ diketuk
         void onHold();   // ▶ ditahan 1 detik
+        void onChat();   // 💬 diketuk: buka / tutup layar chat
         void onLost();   // layanan dimatikan pengguna
     }
 
@@ -84,6 +85,8 @@ public class AnswerA11y extends AccessibilityService {
     private static WindowManager sWm;
     private static TextView sBtn;
     private static WindowManager.LayoutParams sBtnLp;
+    private static TextView sChatBtn;                    // 💬 di samping ▶: buka / tutup layar chat Claude
+    private static WindowManager.LayoutParams sChatLp;
     private static BubbleView sBubbles;
     private static ArrayList<Mark> sMarks = new ArrayList<>();
     private static String sStem = "";
@@ -168,6 +171,7 @@ public class AnswerA11y extends AccessibilityService {
             public void run() {
                 sAlpha = clampAlpha(a);
                 if (sBtn != null) sBtn.setAlpha(sAlpha);
+                if (sChatBtn != null) sChatBtn.setAlpha(sAlpha);
                 if (sBubbles != null) sBubbles.setAlpha(sAlpha);
             }
         });
@@ -248,6 +252,7 @@ public class AnswerA11y extends AccessibilityService {
                         sBtnLp.x = clampI(startX + (int) dx, 0, Math.max(0, m.widthPixels - sBtnLp.width));
                         sBtnLp.y = clampI(startY + (int) dy, 0, Math.max(0, m.heightPixels - sBtnLp.height));
                         try { sWm.updateViewLayout(sBtn, sBtnLp); } catch (Throwable ignored) { }
+                        placeChat();
                         return true;
                     }
                     case MotionEvent.ACTION_UP:
@@ -269,6 +274,56 @@ public class AnswerA11y extends AccessibilityService {
             }
         });
         sWm.addView(b, lp);
+        buildChatButton(s, size);
+    }
+
+    // Tombol 💬 kecil di kanan ▶ (atau di kiri kalau tidak muat). Ketuk = buka / tutup layar chat.
+    private static void buildChatButton(AnswerA11y s, int size) {
+        TextView c = new TextView(s);
+        c.setText("💬");
+        c.setTextSize(13f);
+        c.setGravity(Gravity.CENTER);
+        c.setBackground(circle(0xFF475569, 0xFF7DD3FC));
+        c.setAlpha(sAlpha);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                size, size,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        sChatLp = lp;
+        sChatBtn = c;
+        c.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Host h = sHost;
+                if (h != null) h.onChat();
+            }
+        });
+        placeChat();
+        sWm.addView(c, lp);
+    }
+
+    private static void placeChat() {
+        if (sChatBtn == null || sChatLp == null || sBtnLp == null) return;
+        int sw = sBtn.getResources().getDisplayMetrics().widthPixels;
+        int gap = dp(4);
+        int x = sBtnLp.x + sBtnLp.width + gap;
+        if (x + sChatLp.width > sw) x = sBtnLp.x - gap - sChatLp.width;
+        sChatLp.x = Math.max(0, x);
+        sChatLp.y = sBtnLp.y;
+        try { if (sChatBtn.isAttachedToWindow()) sWm.updateViewLayout(sChatBtn, sChatLp); } catch (Throwable ignored) { }
+    }
+
+    // 💬 menyala (biru) saat layar chat terbuka
+    static void setChatOn(final boolean on) {
+        H.post(new Runnable() {
+            @Override
+            public void run() {
+                if (sChatBtn != null) sChatBtn.setBackground(circle(on ? 0xFF0E7490 : 0xFF475569, 0xFF7DD3FC));
+            }
+        });
     }
 
     private static GradientDrawable circle(int fill, int stroke) {
@@ -337,6 +392,9 @@ public class AnswerA11y extends AccessibilityService {
     private static void removeUiNow() {
         clearMarksNow();
         try { if (sWm != null && sBtn != null) sWm.removeViewImmediate(sBtn); } catch (Throwable ignored) { }
+        try { if (sWm != null && sChatBtn != null) sWm.removeViewImmediate(sChatBtn); } catch (Throwable ignored) { }
+        sChatBtn = null;
+        sChatLp = null;
         sBtn = null;
         sBtnLp = null;
         sBusy = false;
