@@ -36,7 +36,7 @@
         alphaSlider());
       document.body.append(bannerEl);
     }
-    bannerEl.querySelector('.anstxt').textContent = `🎯 Mode Jawab aktif${state.name ? ' · ' + (typeof shortName === 'function' ? shortName(state.name) : state.name) : ''}. Ketuk ▶ di kiri atas layar untuk menjawab, tahan 1 detik untuk keluar. Fitur lain dijeda.`;
+    bannerEl.querySelector('.anstxt').textContent = `🎯 Mode Jawab aktif${state.name ? ' · ' + (typeof shortName === 'function' ? shortName(state.name) : state.name) : ''}. Ketuk ▶ di kiri atas layar untuk menjawab, ketuk 💬 untuk melihat chat (geser bilah, tarik ◢ untuk ukuran), tahan ▶ 1 detik untuk keluar. Fitur lain dijeda.`;
   }
 
   function setActive(on, name) {
@@ -102,7 +102,7 @@
         el('span', { class: 'anssub', text: a.status === 'limit' ? 'Limit' : 'Free' })));
     const box = el('div', { class: 'ansbox', role: 'dialog', 'aria-label': 'Mode Jawab' },
       el('h3', { text: '🎯 Mode Jawab' }),
-      el('p', { class: 'anshelp', text: 'Pilih SATU akun. Di atas aplikasi soal muncul tombol ▶ kecil di pojok kiri atas. Ketuk ▶: AI membaca soal di layar lalu menandai jawabannya dengan gelembung. Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda selama aktif.' }),
+      el('p', { class: 'anshelp', text: 'Pilih SATU akun. Di atas aplikasi soal muncul tombol ▶ kecil di pojok kiri atas. Ketuk ▶: AI membaca soal di layar lalu menandai jawabannya dengan gelembung. Ketuk 💬 di samping ▶ untuk membuka layar chat akun ini: geser lewat bilah atas, ubah ukuran dengan menarik ◢ di pojok kanan bawah, tutup dengan ✕. Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda selama aktif.' }),
       perm(!!st.overlay, 'Tampil di atas aplikasi lain', 'overlay', 'Izinkan'),
       perm(!!st.a11y, 'Layanan Aksesibilitas "Claudex Mode Jawab"', 'a11y', 'Nyalakan'),
       st.a11y ? null : el('p', { class: 'anshelp', text: 'Android 13+: kalau layanan tidak bisa dinyalakan (abu-abu), buka Info aplikasi Claudex, ketuk ⋮ lalu "Izinkan setelan terbatas".' }),
