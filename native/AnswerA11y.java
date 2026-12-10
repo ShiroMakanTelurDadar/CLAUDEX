@@ -275,6 +275,7 @@ public class AnswerA11y extends AccessibilityService {
         });
         sWm.addView(b, lp);
         buildChatButton(s, size);
+        placeChat();
     }
 
     // Tombol 💬 kecil di kanan ▶ (atau di kiri kalau tidak muat). Ketuk = buka / tutup layar chat.
@@ -305,13 +306,15 @@ public class AnswerA11y extends AccessibilityService {
         sWm.addView(c, lp);
     }
 
+    // 💬 di kanan ▶ (atau di kiri kalau tidak muat), mengikuti ▶ saat digeser
     private static void placeChat() {
-        if (sChatBtn == null || sChatLp == null || sBtnLp == null) return;
+        if (sBtnLp == null || sBtn == null || sChatLp == null || sChatBtn == null) return;
         int sw = sBtn.getResources().getDisplayMetrics().widthPixels;
         int gap = dp(4);
-        int x = sBtnLp.x + sBtnLp.width + gap;
-        if (x + sChatLp.width > sw) x = sBtnLp.x - gap - sChatLp.width;
-        sChatLp.x = Math.max(0, x);
+        int w = sBtnLp.width;
+        int x = sBtnLp.x + w + gap;
+        if (x + w > sw) x = sBtnLp.x - gap - w;
+        sChatLp.x = clampI(x, 0, Math.max(0, sw - w));
         sChatLp.y = sBtnLp.y;
         try { if (sChatBtn.isAttachedToWindow()) sWm.updateViewLayout(sChatBtn, sChatLp); } catch (Throwable ignored) { }
     }
