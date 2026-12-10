@@ -1893,10 +1893,19 @@ public class MainActivity extends BridgeActivity {
         private static final String NEW_URL = "https://claude.ai/new";
         private static final int PER_CHAT = 6;
         private static final long WAIT_MS = 80000L;
+        // Tersembunyi: tidak menangkap sentuhan. Terlihat (layar chat): menerima sentuhan, tapi tidak mengambil fokus / papan ketik dari aplikasi soal.
+        private static final int HIDDEN_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        private static final int SHOWN_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         private static final Handler H = new Handler(Looper.getMainLooper());
         private static WindowManager sWm;
         private static GeckoSession sSession;
         private static GeckoView sView;
+        private static FrameLayout sRoot;                 // jendela overlay: sView + (saat layar chat dibuka) bilah geser dan pegangan ubah ukuran
+        private static WindowManager.LayoutParams sLp;
+        private static TextView sBar, sGrip;
+        private static boolean sPanel = false;            // layar chat sedang terlihat
         private static boolean sBusy = false;
         private static int sCount = 0;                // jumlah soal di chat sekarang
         private static Runnable sTimeout = null;
@@ -1914,6 +1923,9 @@ public class MainActivity extends BridgeActivity {
 
             @Override
             public void onLost() { if (sActive) stop("a11y"); }
+
+            @Override
+            public void onChat() { togglePanel(); }
         };
 
         static void start(final Context ctx, final String accountId, final String email, final float alpha) {
@@ -1998,17 +2010,21 @@ public class MainActivity extends BridgeActivity {
             android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
             int w = Math.max(dm.widthPixels, 360);
             int h = Math.max(dm.heightPixels, 640);
+            sRoot = new FrameLayout(ctx);
+            sRoot.addView(sView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            buildPanelChrome(ctx);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     w, h,
                     Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    HIDDEN_FLAGS,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
             lp.x = w - 2;
             lp.y = 0;
             lp.alpha = 0.01f;
-            sWm.addView(sView, lp);
+            sLp = lp;
+            sPanel = false;
+            sWm.addView(sRoot, lp);
             sActive = true;
 
             AnswerA11y.showUi(HOST, alpha);
@@ -2019,6 +2035,156 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             GeckoBrowser.emitAnswerState(true);
+        }
+
+        // ---- Layar chat: jendela melayang berisi chat akun Mode Jawab. Geser lewat bilah atas, ubah ukuran lewat pegangan ◢ di pojok kanan bawah.
+        // Posisi dan ukuran diingat. Hanya untuk melihat / menggulir chat (tidak mengambil papan ketik dari aplikasi soal).
+        private static int dp(float v) { return (int) (v * sDensity + 0.5f); }
+
+        private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
+
+        private static void buildPanelChrome(final Context ctx) {
+            final int barH = dp(30);
+            sBar = new TextView(ctx);
+            sBar.setText("💬 Chat Claude · geser di sini");
+            sBar.setTextColor(Color.WHITE);
+            sBar.setTextSize(12f);
+            sBar.setSingleLine(true);
+            sBar.setGravity(Gravity.CENTER_VERTICAL);
+            sBar.setPadding(dp(10), 0, dp(44), 0);
+            sBar.setBackgroundColor(0xFF0E7490);
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.TOP);
+            sBar.setLayoutParams(bl);
+            sBar.setVisibility(View.GONE);
+
+            final TextView close = new TextView(ctx);
+            close.setText("✕");
+            close.setTextColor(Color.WHITE);
+            close.setTextSize(15f);
+            close.setGravity(Gravity.CENTER);
+            close.setLayoutParams(new FrameLayout.LayoutParams(dp(40), barH, Gravity.TOP | Gravity.END));
+            close.setVisibility(View.GONE);
+            close.setTag("close");
+            close.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) { setPanel(false); }
+            });
+
+            sGrip = new TextView(ctx);
+            sGrip.setText("◢");
+            sGrip.setTextColor(Color.WHITE);
+            sGrip.setTextSize(16f);
+            sGrip.setGravity(Gravity.CENTER);
+            sGrip.setBackgroundColor(0xCC0E7490);
+            sGrip.setLayoutParams(new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM | Gravity.END));
+            sGrip.setVisibility(View.GONE);
+
+            // View.getResources() lebih aman daripada ctx di thread utama; tetap pakai ctx untuk ukuran layar
+            final android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            final SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+
+            // Geser
+            sBar.setOnTouchListener(new View.OnTouchListener() {
+                private float dx0, dy0;
+                private int sx, sy;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    if (sLp == null || sWm == null || !sPanel) return false;
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            dx0 = e.getRawX(); dy0 = e.getRawY(); sx = sLp.x; sy = sLp.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            sLp.x = clamp(sx + (int) (e.getRawX() - dx0), 0, Math.max(0, dm.widthPixels - sLp.width));
+                            sLp.y = clamp(sy + (int) (e.getRawY() - dy0), 0, Math.max(0, dm.heightPixels - sLp.height));
+                            try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            sp.edit().putInt("cx", sLp.x).putInt("cy", sLp.y).apply();
+                            return true;
+                        default:
+                            return true;
+                    }
+                }
+            });
+
+            // Ubah ukuran
+            sGrip.setOnTouchListener(new View.OnTouchListener() {
+                private float dx0, dy0;
+                private int sw, sh;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent e) {
+                    if (sLp == null || sWm == null || !sPanel) return false;
+                    switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            dx0 = e.getRawX(); dy0 = e.getRawY(); sw = sLp.width; sh = sLp.height;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            sLp.width = clamp(sw + (int) (e.getRawX() - dx0), dp(180), Math.max(dp(180), dm.widthPixels - sLp.x));
+                            sLp.height = clamp(sh + (int) (e.getRawY() - dy0), dp(160), Math.max(dp(160), dm.heightPixels - sLp.y));
+                            try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            sp.edit().putInt("cw", sLp.width).putInt("ch", sLp.height).apply();
+                            return true;
+                        default:
+                            return true;
+                    }
+                }
+            });
+
+            sRoot.addView(sBar);
+            sRoot.addView(close);
+            sRoot.addView(sGrip);
+        }
+
+        private static void togglePanel() { setPanel(!sPanel); }
+
+        private static void setPanel(final boolean on) {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!sActive || sRoot == null || sLp == null || sWm == null || sPanel == on) return;
+                    android.util.DisplayMetrics dm = sRoot.getResources().getDisplayMetrics();
+                    SharedPreferences sp = sRoot.getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    int barH = dp(30);
+                    if (on) {
+                        int w = clamp(sp.getInt("cw", (int) (dm.widthPixels * 0.88f)), dp(180), dm.widthPixels);
+                        int h = clamp(sp.getInt("ch", (int) (dm.heightPixels * 0.42f)), dp(160), dm.heightPixels);
+                        sLp.width = w;
+                        sLp.height = h;
+                        sLp.x = clamp(sp.getInt("cx", (dm.widthPixels - w) / 2), 0, Math.max(0, dm.widthPixels - w));
+                        sLp.y = clamp(sp.getInt("cy", (int) (dm.heightPixels * 0.18f)), 0, Math.max(0, dm.heightPixels - h));
+                        sLp.flags = SHOWN_FLAGS;
+                        sLp.alpha = 1f;
+                        FrameLayout.LayoutParams vl = (FrameLayout.LayoutParams) sView.getLayoutParams();
+                        vl.topMargin = barH;
+                        sView.setLayoutParams(vl);
+                    } else {
+                        sLp.width = Math.max(dm.widthPixels, 360);
+                        sLp.height = Math.max(dm.heightPixels, 640);
+                        sLp.x = sLp.width - 2;
+                        sLp.y = 0;
+                        sLp.flags = HIDDEN_FLAGS;
+                        sLp.alpha = 0.01f;
+                        FrameLayout.LayoutParams vl = (FrameLayout.LayoutParams) sView.getLayoutParams();
+                        vl.topMargin = 0;
+                        sView.setLayoutParams(vl);
+                    }
+                    int vis = on ? View.VISIBLE : View.GONE;
+                    for (int i = 0; i < sRoot.getChildCount(); i++) {
+                        View c = sRoot.getChildAt(i);
+                        if (c != sView) c.setVisibility(vis);
+                    }
+                    sPanel = on;
+                    try { sWm.updateViewLayout(sRoot, sLp); } catch (Throwable ignored) { }
+                    AnswerA11y.setChatOn(on);
+                }
+            });
         }
 
         // ▶ diketuk: baca layar, kirim ke Claude
@@ -2191,8 +2357,13 @@ public class MainActivity extends BridgeActivity {
             sId++;   // balasan yang masih di jalan dibuang
             try { AnswerA11y.hideUi(); } catch (Throwable ignored) { }
             try { if (sView != null) sView.releaseSession(); } catch (Throwable ignored) { }
-            try { if (sWm != null && sView != null) sWm.removeViewImmediate(sView); } catch (Throwable ignored) { }
+            try { if (sWm != null && sRoot != null) sWm.removeViewImmediate(sRoot); } catch (Throwable ignored) { }
             try { if (sSession != null) sSession.close(); } catch (Throwable ignored) { }
+            sPanel = false;
+            sRoot = null;
+            sLp = null;
+            sBar = null;
+            sGrip = null;
             sView = null;
             sSession = null;
             sItems = new ArrayList<>();
