@@ -39,8 +39,32 @@ jobs:
         run: |
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n</manifest>#' "$M"
-          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.local.claudeaccountmanager.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
+          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".AnswerA11y" android:exported="false" android:label="Claudex Mode Jawab" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/answer_a11y" /></service>\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.local.claudeaccountmanager.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
           cat "$M"
+
+      - name: Resource layanan Aksesibilitas (Mode Jawab)
+        run: |
+          set -e
+          R=android/app/src/main/res
+          mkdir -p "$R/xml" "$R/values"
+          cat > "$R/xml/answer_a11y.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="200"
+              android:description="@string/answer_a11y_desc" />
+          XML
+          cat > "$R/values/answer_strings.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="answer_a11y_desc">Claudex Mode Jawab membaca teks di layar hanya saat tombol kecil di pojok kiri atas diketuk, lalu menampilkan gelembung penanda jawaban di atas aplikasi lain.</string>
+          </resources>
+          XML
+          grep -q answer_a11y "$R/xml/answer_a11y.xml"
+          grep -q answer_a11y_desc "$R/values/answer_strings.xml"
 
       - name: Tambahkan GeckoView (arm64 saja, supaya kecil)
         run: |
@@ -64,7 +88,7 @@ jobs:
           sed -i "/^android {/a\    packagingOptions { jniLibs { useLegacyPackaging = true } }" app/build.gradle
 
           mkdir -p app/src/main/java/com/local/claudeaccountmanager
-          cp ../native/MainActivity.java app/src/main/java/com/local/claudeaccountmanager/MainActivity.java
+          cp ../native/*.java app/src/main/java/com/local/claudeaccountmanager/
           grep -n "geckoview\|abiFilters\|useLegacyPackaging\|resConfigs" app/build.gradle
 
       - name: Pasang kunci debug tetap
