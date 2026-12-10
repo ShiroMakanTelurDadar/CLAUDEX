@@ -554,14 +554,14 @@
   const bytesToB64 = (u) => { let o = ''; for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(o); };
 
   // Ambil file lampiran dari aplikasi (potongan base64) lalu pasang ke input file chat. Hasil: '' = berhasil, selain itu kode kegagalan.
-  async function readUploadFiles(list) {
+  async function readUploadFiles(list, kind = 'getUpload') {
     phase('unggah:baca');
     const files = [];
     for (let i = 0; i < list.length; i++) {
       const chunks = [];
       let off = 0;
       for (let guard = 0; guard < 400; guard++) {
-        const r = await send({ type: 'getUpload', i, off, len: 262144 });
+        const r = await send({ type: kind, i, off, len: 262144 });
         if (!r || r.error || typeof r.b64 !== 'string') return 'upload-read';
         const u = b64ToBytes(r.b64);
         chunks.push(u);
@@ -575,8 +575,8 @@
     }
     return files;
   }
-  async function attachUploads(list) {
-    const files = await readUploadFiles(list);
+  async function attachUploads(list, kind = 'getUpload') {
+    const files = await readUploadFiles(list, kind);
     if (typeof files === 'string') return files;
     // Halaman chat harus sudah siap (kolom chat ada) sebelum mencari input file; kalau terlalu cepat, input belum dibuat
     phase('unggah:tunggu-halaman');
@@ -1294,6 +1294,24 @@
     setInterval(async () => {
       if (busy) return;
       const r = await send({ type: 'answerCheck' });
+      if (r && r.note && r.note.id) {   // catatan materi: lampirkan file .md, kirim, tunggu Claude selesai membalas
+        busy = true;
+        const nid = r.note.id;
+        try {
+          let err = await attachUploads([{ name: r.note.name }], 'getNote');
+          if (err) err = 'attach-' + err;
+          else err = await typeAndSend(r.note.prompt || '', true);
+          if (!err) {
+            await sleep(1500);
+            await waitFor(() => { const lt = limitText(); if (lt) { err = 'limit: ' + lt.slice(0, 80); return true; } return !stopBtn(); }, 180000, 500);
+          }
+          await send({ type: 'noteResult', id: nid, err: err || '' });
+        } catch (e) {
+          await send({ type: 'noteResult', id: nid, err: String((e && e.message) || e) });
+        }
+        busy = false;
+        return;
+      }
       if (!r || !r.text) return;
       busy = true;
       const id = r.id || 0;
