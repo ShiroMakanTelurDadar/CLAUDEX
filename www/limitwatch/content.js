@@ -1257,19 +1257,56 @@
   }
 
   // ---------- Mode Jawab ----------
-  // Jendela Mode Jawab: tombol Tempel di aplikasi menitipkan teks soal. Skrip ini mengambilnya tiap 400 ms, mengisi kolom chat, dan mengirim.
+  // Tombol ▶ di aplikasi menitipkan prompt soal. Skrip ini mengambilnya tiap 400 ms, mengisi kolom chat, mengirim, menunggu balasan
+  // Claude selesai, lalu mengirim teks balasan (satu baris JSON berisi nomor pilihan) ke aplikasi lewat "answerReply".
+  // Balasan dibaca hanya dari pesan Claude SETELAH pesan pengguna terakhir, supaya chat yang dipakai ulang tidak membawa jawaban lama.
+  const USER_MSG_SEL = '[data-testid="user-message"]';
+  const JSON_RE = /\{[^{}]*\}/;
+  const answerText = () => replyEls().map(mdOf).join('\n').replace(/\u200b/g, '').trim();
+  async function waitAnswerReply(before, ms) {
+    const end = Date.now() + ms;
+    // Pesan pengguna yang baru harus sudah tampil dulu, kalau tidak "pesan Claude setelah pesan terakhir" masih balasan lama
+    await waitFor(() => document.querySelectorAll(USER_MSG_SEL).length > before, 8000, 150);
+    let last = '', stable = 0, n = 0;
+    while (Date.now() < end) {
+      if (++n % 4 === 0) {
+        const lt = limitText();
+        if (lt) { await stopResponse(); return { err: 'limit: ' + lt.slice(0, 80) }; }
+        if (isLoggedOut()) return { err: 'logout' };
+      }
+      const streaming = !!stopBtn();
+      const cur = answerText();
+      if (cur && JSON_RE.test(cur)) {   // JSON lengkap sudah ada: cukup, tidak perlu menunggu sisa balasan
+        await sleep(200);
+        const again = answerText();
+        if (JSON_RE.test(again)) { if (stopBtn()) await stopResponse(); return { text: again }; }
+      }
+      if (cur && !streaming) {   // balasan tanpa JSON: selesai kalau tidak berubah ~1 detik
+        if (cur === last) { if (++stable >= 4) return { text: cur }; } else { stable = 0; last = cur; }
+      }
+      await sleep(250);
+    }
+    return { err: 'waktu habis menunggu balasan' };
+  }
+
   function startAnswerWatcher() {
     let busy = false;
     setInterval(async () => {
-      if (busy || document.hidden) return;
+      if (busy) return;
       const r = await send({ type: 'answerCheck' });
       if (!r || !r.text) return;
       busy = true;
+      const id = r.id || 0;
       try {
+        const before = document.querySelectorAll(USER_MSG_SEL).length;
         const err = await typeAndSend(r.text);
-        await send({ type: 'answerResult', err: err || '' });
+        await send({ type: 'answerResult', id, err: err || '' });
+        if (!err) {
+          const rep = await waitAnswerReply(before, 70000);
+          await send({ type: 'answerReply', id, text: rep.text || '', err: rep.err || '' });
+        }
       } catch (e) {
-        await send({ type: 'answerResult', err: String((e && e.message) || e) });
+        await send({ type: 'answerResult', id, err: String((e && e.message) || e) });
       }
       busy = false;
     }, 400);
