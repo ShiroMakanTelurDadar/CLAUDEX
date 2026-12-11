@@ -1,5 +1,7 @@
-// Mode Jawab: tombol ▶ kecil di pojok kiri atas layar (di atas aplikasi soal). Ketuk ▶ = AI membaca soal di layar dan menandai jawabannya
-// dengan gelembung di atas pilihan yang benar. Tahan ▶ 1 detik = keluar dari Mode Jawab.
+// Mode Jawab: tombol ▶ kecil di pojok kiri atas layar (di atas aplikasi soal). Ketuk ▶ = layar dipotret, dibaca, lalu dikirim ke Claude
+// dengan kode rahasia skill (!SClaudex, ditulis native di MainActivity.AnswerOverlay.afterOcr). Skill "scx-jawab" membalas dengan kode
+// [[SCX|no|kunci|isi]] + penjelasan. Aplikasi hanya menampilkan kartu highlight jawaban utama; penjelasan muncul setelah tombolnya ditekan.
+// Skill harus terpasang di akun yang dipilih (🧩 Pasang skill, file scx-jawab-v1.0.skill). Tahan ▶ 1 detik = keluar dari Mode Jawab.
 // Selama aktif, semua fitur lain dijeda: cek akun, cek otomatis, pancingan, auto-continue, jadwal, dan estafet.
 // Native: MainActivity.AnswerOverlay (sesi Claude tak terlihat) dan AnswerA11y (layanan Aksesibilitas: baca layar, tombol, gelembung).
 // Dibuka dari ikon 💬 (tahan tombol ikon aplikasi 0,5 detik, chat.js). File ini: pemilih akun, izin, keburaman, penanda "aktif", dan bendera
@@ -11,6 +13,14 @@
   let modalEl = null, bannerEl = null;
 
   const pct = (a) => Math.round(Math.max(0.1, Math.min(1, a)) * 100);
+
+  // Skill scx-jawab tercatat terpasang di akun ini? Catatan dibuat skillpush.js saat "Pasang skill" berhasil (kunci cam_skill_log).
+  function skillOk(a) {
+    try {
+      const e = (JSON.parse(localStorage.getItem('cam_skill_log') || '{}') || {}).scx-jawab;
+      return !!(e && Array.isArray(e.accounts) && e.accounts.includes(a.name));
+    } catch (_) { return false; }
+  }
 
   // Geser keburaman tombol dan gelembung (10..100%). Berlaku langsung kalau Mode Jawab sedang aktif.
   function alphaSlider() {
@@ -36,7 +46,7 @@
         alphaSlider());
       document.body.append(bannerEl);
     }
-    bannerEl.querySelector('.anstxt').textContent = `🎯 Mode Jawab aktif${state.name ? ' · ' + (typeof shortName === 'function' ? shortName(state.name) : state.name) : ''}. Ketuk ▶ di kiri atas layar: teks layar disalin jadi file .md dan dikirim ke chat Claude, layar chat terbuka otomatis. Ketuk 💬 untuk buka/tutup layar chat. Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda.`;
+    bannerEl.querySelector('.anstxt').textContent = `🎯 Mode Jawab aktif${state.name ? ' · ' + (typeof shortName === 'function' ? shortName(state.name) : state.name) : ''}. Ketuk ▶ di kiri atas layar: layar dibaca dan dikirim ke Claude, lalu kartu berisi jawaban utama muncul. Ketuk "Lihat penjelasan" di kartu untuk alasan jawaban itu dan kenapa pilihan lain bukan. Ketuk 💬 untuk buka/tutup layar chat. Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda.`;
   }
 
   function setActive(on, name) {
@@ -99,10 +109,11 @@
         type: 'button', class: 'anspick',
         onclick: () => { closePicker(); start(a); },
       }, el('b', { text: typeof shortName === 'function' ? shortName(a.name) : a.name }),
-        el('span', { class: 'anssub', text: a.status === 'limit' ? 'Limit' : 'Free' })));
+        el('span', { class: 'anssub', text: (a.status === 'limit' ? 'Limit' : 'Free') + (skillOk(a) ? ' · skill ✓' : ' · skill ?') })));
     const box = el('div', { class: 'ansbox', role: 'dialog', 'aria-label': 'Mode Jawab' },
       el('h3', { text: '🎯 Mode Jawab' }),
-      el('p', { class: 'anshelp', text: 'Pilih SATU akun. Di atas aplikasi soal muncul tombol ▶ kecil di pojok kiri atas. Ketuk ▶: AI membaca soal di layar lalu menandai jawabannya dengan gelembung. Ketuk ▶: AI menyalin teks materi di layar jadi file .md, mengirimnya ke chat akun ini, dan layar chat terbuka otomatis (geser lewat bilah atas, ubah ukuran dengan menarik ◢, tutup dengan ✕; ketuk 💬 untuk buka/tutup manual). Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda selama aktif.' }),
+      el('p', { class: 'anshelp', text: 'Pilih SATU akun. Di atas aplikasi soal muncul tombol ▶ kecil di pojok kiri atas. Ketuk ▶: layar dipotret, dibaca jadi teks, dan dikirim ke chat akun ini bersama skill scx-jawab. Setelah Claude menjawab, muncul kartu dengan jawaban utama yang di-highlight. Ketuk "Lihat penjelasan" di kartu untuk alasan memilih jawaban itu dan kenapa jawaban lain bukan. Ketuk 💬 kalau ingin melihat chat aslinya. Tahan ▶ 1 detik untuk keluar. Fitur lain dijeda selama aktif.' }),
+      el('p', { class: 'anshelp', text: 'Akun harus punya skill scx-jawab (laci estafet > 🧩 Pasang skill > scx-jawab-v1.0.skill). "skill ✓" = tercatat terpasang lewat aplikasi, "skill ?" = belum tercatat.' }),
       perm(!!st.overlay, 'Tampil di atas aplikasi lain', 'overlay', 'Izinkan'),
       perm(!!st.a11y, 'Layanan Aksesibilitas "Claudex Mode Jawab"', 'a11y', 'Nyalakan'),
       st.a11y ? null : el('p', { class: 'anshelp', text: 'Android 13+: kalau layanan tidak bisa dinyalakan (abu-abu), buka Info aplikasi Claudex, ketuk ⋮ lalu "Izinkan setelan terbatas".' }),
