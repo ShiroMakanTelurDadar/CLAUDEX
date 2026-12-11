@@ -4,17 +4,26 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -43,6 +52,15 @@ public class AnswerA11y {
     private static boolean sBusy = false;
     private static float sDensity = 3f;
     private static int sMinY = 0;   // batas atas: di bawah status bar (di area status bar sentuhan dicuri sistem)
+
+    // Kartu jawaban: hanya highlight jawaban utama. Penjelasan muncul setelah tombol "Lihat penjelasan" ditekan.
+    private static LinearLayout sCard;
+    private static WindowManager.LayoutParams sCardLp;
+    private static TextView sCardAnswers, sCardToggle, sCardInfo;
+    private static ScrollView sCardScroll;
+    private static boolean sCardOpen = false;        // penjelasan sedang terbuka
+    private static boolean sCardInfoReady = false;   // penjelasan sudah diterima
+    private static String sCardInfoText = "";
 
     // ---------- Tombol ----------
     // Tampilkan tombol di pojok kiri atas (posisi terakhir diingat). alpha 0.1..1 = keburaman tombol.
@@ -82,6 +100,7 @@ public class AnswerA11y {
                 sAlpha = clampAlpha(a);
                 if (sBtn != null) sBtn.setAlpha(sAlpha);
                 if (sChatBtn != null) sChatBtn.setAlpha(sAlpha);
+                if (sCard != null) sCard.setAlpha(sAlpha);
             }
         });
     }
@@ -91,6 +110,217 @@ public class AnswerA11y {
         int v = hide ? View.INVISIBLE : View.VISIBLE;
         if (sBtn != null) sBtn.setVisibility(v);
         if (sChatBtn != null) sChatBtn.setVisibility(v);
+        if (sCard != null) sCard.setVisibility(v);
+    }
+
+    // ---------- Kartu jawaban ----------
+    // lines = jawaban utama (satu baris per jawaban), info = penjelasan (boleh kosong), infoReady = penjelasan sudah lengkap.
+    // Dipanggil dua kali per soal: pertama saat kode jawaban terbaca (infoReady=false, tombol penjelasan menunggu), lalu saat balasan lengkap.
+    // Status buka/tutup penjelasan dipertahankan di antara dua panggilan itu.
+    static void showResult(final String[] lines, final String info, final boolean infoReady) {
+        H.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (sWm == null || sBtn == null || sBtnLp == null || sCtx == null) return;
+                    if (sCard == null) buildCard();
+                    sCardInfoText = info == null ? "" : info;
+                    sCardInfoReady = infoReady && !sCardInfoText.isEmpty();
+                    if (!sCardInfoReady) sCardOpen = false;
+                    sCardAnswers.setText(highlighted(lines));
+                    sCardInfo.setText(styled(sCardInfoText));
+                    refreshCard();
+                    if (!sCard.isAttachedToWindow()) sWm.addView(sCard, sCardLp);
+                    sCard.setVisibility(View.VISIBLE);
+                    placeCard();
+                } catch (Throwable ex) {
+                    toastNow("Kartu jawaban gagal tampil: " + ex);
+                }
+            }
+        });
+    }
+
+    static void hideResult() {
+        H.post(new Runnable() {
+            @Override
+            public void run() { removeCardNow(); }
+        });
+    }
+
+    private static void buildCard() {
+        final Context ctx = sCtx;
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        int cardW = Math.min(dm.widthPixels - dp(16), dp(380));
+
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(8), dp(12), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF2111827);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(Math.max(1, dp(1)), 0xFF7DD3FC);
+        card.setBackground(bg);
+        card.setAlpha(sAlpha);
+
+        LinearLayout head = new LinearLayout(ctx);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(ctx);
+        title.setText("🎯 JAWABAN UTAMA");
+        title.setTextColor(0xFF94A3B8);
+        title.setTextSize(11f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(ctx);
+        close.setText("✕");
+        close.setTextColor(0xFFCBD5E1);
+        close.setTextSize(15f);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(dp(10), dp(2), 0, dp(2));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { removeCardNow(); }
+        });
+        head.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sCardAnswers = new TextView(ctx);
+        sCardAnswers.setTextSize(17f);
+        sCardAnswers.setLineSpacing(dp(4), 1f);
+        sCardAnswers.setPadding(0, dp(4), 0, dp(6));
+        card.addView(sCardAnswers, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sCardToggle = new TextView(ctx);
+        sCardToggle.setTextColor(Color.WHITE);
+        sCardToggle.setTextSize(13f);
+        sCardToggle.setGravity(Gravity.CENTER);
+        sCardToggle.setPadding(dp(12), dp(8), dp(12), dp(8));
+        sCardToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!sCardInfoReady) return;
+                sCardOpen = !sCardOpen;
+                refreshCard();
+                placeCard();
+            }
+        });
+        card.addView(sCardToggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sCardInfo = new TextView(ctx);
+        sCardInfo.setTextColor(0xFFE2E8F0);
+        sCardInfo.setTextSize(13.5f);
+        sCardInfo.setLineSpacing(dp(2), 1f);
+        sCardInfo.setPadding(dp(2), dp(8), dp(2), dp(2));
+        sCardScroll = new ScrollView(ctx);
+        sCardScroll.addView(sCardInfo, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sCardScroll.setVisibility(View.GONE);
+        card.addView(sCardScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                cardW, ViewGroup.LayoutParams.WRAP_CONTENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        sCardLp = lp;
+        sCard = card;
+    }
+
+    // Tombol penjelasan dan area penjelasan mengikuti status (menunggu / siap / terbuka)
+    private static void refreshCard() {
+        if (sCard == null) return;
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(dp(10));
+        if (!sCardInfoReady) {
+            sCardToggle.setText("Penjelasan menyusul…");
+            sCardToggle.setTextColor(0xFF94A3B8);
+            pill.setColor(0x33475569);
+            sCardToggle.setClickable(false);
+        } else {
+            sCardToggle.setText(sCardOpen ? "Sembunyikan penjelasan ▴" : "Lihat penjelasan ▾");
+            sCardToggle.setTextColor(Color.WHITE);
+            pill.setColor(0xFF0E7490);
+            sCardToggle.setClickable(true);
+        }
+        sCardToggle.setBackground(pill);
+        sCardScroll.setVisibility(sCardInfoReady && sCardOpen ? View.VISIBLE : View.GONE);
+        if (sCardInfoReady && sCardOpen) {
+            // Tinggi area penjelasan = tinggi isinya, paling banyak 42% layar (lebih dari itu bisa digulir)
+            DisplayMetrics dm = sCard.getResources().getDisplayMetrics();
+            int w = sCardLp.width - dp(24) - dp(4);
+            sCardInfo.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int h = Math.min(sCardInfo.getMeasuredHeight() + dp(4), (int) (dm.heightPixels * 0.42f));
+            ViewGroup.LayoutParams sl = sCardScroll.getLayoutParams();
+            sl.height = Math.max(dp(48), h);
+            sCardScroll.setLayoutParams(sl);
+            sCardScroll.scrollTo(0, 0);
+        }
+    }
+
+    // Kartu di bawah tombol ▶; kalau tidak muat di bawah, pindah ke atasnya
+    private static void placeCard() {
+        if (sCard == null || sCardLp == null || sBtnLp == null || sWm == null || !sCard.isAttachedToWindow()) return;
+        DisplayMetrics dm = sCard.getResources().getDisplayMetrics();
+        sCard.measure(View.MeasureSpec.makeMeasureSpec(sCardLp.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int h = sCard.getMeasuredHeight();
+        int gap = dp(6);
+        int x = clampI(sBtnLp.x, dp(8), Math.max(dp(8), dm.widthPixels - sCardLp.width - dp(8)));
+        int y = sBtnLp.y + sBtnLp.height + gap;
+        if (y + h > dm.heightPixels - dp(8)) {
+            int above = sBtnLp.y - gap - h;
+            y = above >= sMinY ? above : Math.max(sMinY, dm.heightPixels - dp(8) - h);
+        }
+        sCardLp.x = x;
+        sCardLp.y = y;
+        try { sWm.updateViewLayout(sCard, sCardLp); } catch (Throwable ignored) { }
+    }
+
+    // Tiap jawaban utama: huruf tebal gelap di atas latar kuning (highlight)
+    private static CharSequence highlighted(String[] lines) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) sb.append('\n');
+            int s = sb.length();
+            sb.append(' ').append(lines[i] == null ? "" : lines[i]).append(' ');
+            int e = sb.length();
+            sb.setSpan(new BackgroundColorSpan(0xFFFACC15), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(0xFF111827), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
+    // **tebal** jadi huruf tebal, penanda dibuang
+    private static CharSequence styled(String s) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        boolean bold = false;
+        int start = 0;
+        int i = 0;
+        while (i < s.length()) {
+            if (s.startsWith("**", i)) {
+                if (bold) sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                else start = sb.length();
+                bold = !bold;
+                i += 2;
+                continue;
+            }
+            sb.append(s.charAt(i));
+            i++;
+        }
+        return sb;
+    }
+
+    private static void removeCardNow() {
+        try { if (sWm != null && sCard != null && sCard.isAttachedToWindow()) sWm.removeViewImmediate(sCard); } catch (Throwable ignored) { }
+        sCard = null;
+        sCardLp = null;
+        sCardAnswers = null;
+        sCardToggle = null;
+        sCardInfo = null;
+        sCardScroll = null;
+        sCardOpen = false;
+        sCardInfoReady = false;
+        sCardInfoText = "";
     }
 
     private static float clampAlpha(float a) {
@@ -240,6 +470,7 @@ public class AnswerA11y {
         sChatLp.x = clampI(x, 0, Math.max(0, sw - w));
         sChatLp.y = sBtnLp.y;
         try { if (sChatBtn.isAttachedToWindow()) sWm.updateViewLayout(sChatBtn, sChatLp); } catch (Throwable ignored) { }
+        placeCard();
     }
 
     // 💬 menyala (biru) saat layar chat terbuka
@@ -313,6 +544,7 @@ public class AnswerA11y {
     private static void removeUiNow() {
         try { if (sWm != null && sBtn != null) sWm.removeViewImmediate(sBtn); } catch (Throwable ignored) { }
         try { if (sWm != null && sChatBtn != null) sWm.removeViewImmediate(sChatBtn); } catch (Throwable ignored) { }
+        removeCardNow();
         sChatBtn = null;
         sChatLp = null;
         sBtn = null;
