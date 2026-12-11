@@ -189,7 +189,7 @@
     phase('kirim:ketik');
     c.focus();
     setValue(c, text);
-    await sleep(400);
+    await sleep(200);
     if (!composerText(composer()).includes(text.trim().slice(0, 20))) {
       setValue(c, text);   // coba sekali lagi
       await sleep(400);
@@ -581,12 +581,13 @@
     // Halaman chat harus sudah siap (kolom chat ada) sebelum mencari input file; kalau terlalu cepat, input belum dibuat
     phase('unggah:tunggu-halaman');
     if (!(await waitFor(composer, 40000, 300))) { attachDiag = 'composer-tidak-ada'; return 'no-file-input'; }
-    await sleep(800);
+    if (performance.now() < 8000) await sleep(800);   // halaman baru dimuat: beri jeda; chat yang sudah terbuka tidak perlu
     phase('unggah:pasang');
     const dt = new DataTransfer();
     for (const f of files) dt.items.add(f);
     // Semua file harus tampil sebagai kartu lampiran (awalan nama, karena nama panjang bisa dipotong di tampilan)
-    const keys = files.map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
+    const hasImg = files.some((f) => /^image\//.test(f.type));
+    const keys = files.filter((f) => !/^image\//.test(f.type)).map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
     const seen = () => { const t = (document.body.innerText || '').toLowerCase(); return keys.every((k) => t.includes(k)); };
     const fileInput = () => document.querySelector('input[type="file"]');   // input file sering tersembunyi: tidak perlu terlihat
     const attachBtn = () => [...document.querySelectorAll('button')].find((b) => vis(b) && /attach|add files|upload|lampir|unggah|tambah|add content|plus/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
@@ -631,7 +632,7 @@
     // Kartu lampiran tampil: beri waktu selesai mengunggah
     phase('unggah:tunggu-kartu');
     await waitFor(() => !document.querySelector('[role="progressbar"], [data-testid*="upload" i][data-state="loading"]'), 60000, 500);
-    await sleep(1200);
+    await sleep(hasImg ? 700 : 300);   // gambar tampil sebagai thumbnail tanpa teks nama; tombol kirim yang menunggu lampiran selesai diurus typeAndSend
     return '';
   }
 
@@ -1294,16 +1295,32 @@
     setInterval(async () => {
       if (busy) return;
       const r = await send({ type: 'answerCheck' });
-      if (r && r.note && r.note.id) {   // catatan materi: lampirkan file .md, kirim, tunggu Claude selesai membalas
+      if (r && r.note && r.note.id) {   // catatan materi: lampirkan file, kirim, selesai begitu terkirim (Claude langsung bekerja)
         busy = true;
         const nid = r.note.id;
         try {
-          let err = await attachUploads([{ name: r.note.name }], 'getNote');
-          if (err) err = 'attach-' + err;
-          else err = await typeAndSend(r.note.prompt || '', true);
+          let err = '';
+          const lt0 = limitText();
+          if (lt0) err = 'limit: ' + lt0.slice(0, 80);
+          else if (isLoggedOut()) err = 'logout';
+          if (!err && stopBtn()) await stopResponse();   // jawaban sebelumnya masih berjalan: hentikan supaya pesan baru bisa terkirim
           if (!err) {
-            await sleep(1500);
-            await waitFor(() => { const lt = limitText(); if (lt) { err = 'limit: ' + lt.slice(0, 80); return true; } return !stopBtn(); }, 180000, 500);
+            err = await attachUploads((r.note.files || []).map((f) => ({ name: f.name })), 'getNote');
+            if (err) err = 'attach-' + err;
+            else err = await typeAndSend(r.note.prompt || '', true);
+          }
+          if (err && !/^limit|^logout/.test(err)) {   // gagal karena akun limit / belum login: lapor supaya aplikasi pindah ke akun berikutnya
+            const lt1 = limitText();
+            if (lt1) err = 'limit: ' + lt1.slice(0, 80);
+            else if (isLoggedOut()) err = 'logout';
+          }
+          if (!err) {   // terkirim: pantau ~2,5 detik kalau limit muncul tepat setelah kirim
+            for (let k = 0; k < 8 && !err; k++) {
+              await sleep(300);
+              const lt2 = limitText();
+              if (lt2) err = 'limit: ' + lt2.slice(0, 80);
+              else if (isLoggedOut()) err = 'logout';
+            }
           }
           await send({ type: 'noteResult', id: nid, err: err || '' });
         } catch (e) {
@@ -1327,7 +1344,7 @@
         await send({ type: 'answerResult', id, err: String((e && e.message) || e) });
       }
       busy = false;
-    }, 400);
+    }, 150);
   }
 
   async function main() {
