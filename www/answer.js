@@ -17,7 +17,7 @@
   // Skill scx-jawab tercatat terpasang di akun ini? Catatan dibuat skillpush.js saat "Pasang skill" berhasil (kunci cam_skill_log).
   function skillOk(a) {
     try {
-      const e = (JSON.parse(localStorage.getItem('cam_skill_log') || '{}') || {}).scx-jawab;
+      const e = (JSON.parse(localStorage.getItem('cam_skill_log') || '{}') || {})['scx-jawab'];
       return !!(e && Array.isArray(e.accounts) && e.accounts.includes(a.name));
     } catch (_) { return false; }
   }
