@@ -2312,6 +2312,7 @@ public class MainActivity extends BridgeActivity {
             sBusy = true;
             final long id = ++sId;
             AnswerA11y.setBusy(true);
+            AnswerA11y.hideResult();   // kartu jawaban soal sebelumnya ditutup
             // Tombol dan layar chat disembunyikan sebentar supaya tidak ikut terbaca OCR
             final long seq0 = AnswerCapture.seq();
             final long t0 = SystemClock.uptimeMillis();
@@ -2402,12 +2403,12 @@ public class MainActivity extends BridgeActivity {
             sTimeout = new Runnable() {
                 @Override
                 public void run() {
-                    if (id == sId && sBusy) { sNoteReady = false; failNow(id, "Catatan gagal dikirim (waktu habis)."); }
+                    if (id == sId && sBusy) { sNoteReady = false; failNow(id, "Jawaban tidak datang (waktu habis)."); }
                 }
             };
             H.postDelayed(sTimeout, 240000L);
-            setPanel(true);   // layar chat terbuka otomatis
-            AnswerA11y.toast("Teks layar dikirim ke Claude.");
+            // Layar chat TIDAK dibuka lagi: yang tampil hanya kartu highlight jawaban utama (lihat reply). 💬 tetap bisa dibuka manual.
+            AnswerA11y.toast("Teks layar dikirim. Menunggu jawaban…");
         }
 
         // Content script mengambil info catatan sekali pakai (berlaku 3 menit); kosong kalau tidak ada
@@ -2471,6 +2472,60 @@ public class MainActivity extends BridgeActivity {
                         failNow(id, "Catatan gagal dikirim: " + err);
                         return;
                     }
+                    // Terkirim. Masih sibuk: jawaban skill menyusul lewat highlight() dan reply(). File tetap disimpan untuk kirim ulang kalau akun kena limit.
+                }
+            });
+        }
+
+        // Baris highlight untuk kartu: satu per jawaban utama. Kalau ada lebih dari satu soal, diberi awalan nomor soal.
+        private static String[] highlightLines(AnswerParse.Result r) {
+            boolean multi = false;
+            for (int i = 1; i < r.items.size(); i++) if (!r.items.get(i).no.equals(r.items.get(0).no)) { multi = true; break; }
+            String[] out = new String[r.items.size()];
+            for (int i = 0; i < out.length; i++) {
+                AnswerParse.Item it = r.items.get(i);
+                boolean showNo = multi && !it.no.isEmpty() && !"0".equals(it.no);
+                out[i] = (showNo ? it.no + ") " : "") + it.line();
+            }
+            return out;
+        }
+
+        // Kode jawaban sudah terbaca tapi penjelasan masih ditulis: tampilkan highlight dulu, tombol penjelasan menunggu
+        static void highlight(final long id, final String text) {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!sActive || !sBusy || id != sId || id != sNoteId) return;
+                    AnswerParse.Result r = AnswerParse.parse(text);
+                    if (r.items.isEmpty()) return;
+                    AnswerA11y.showResult(highlightLines(r), "", false);
+                }
+            });
+        }
+
+        // Balasan skill lengkap (atau gagal). Berhasil: kartu berisi highlight + tombol "Lihat penjelasan".
+        static void reply(final long id, final String text, final String err) {
+            H.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!sActive || !sBusy || id != sId || id != sNoteId) return;
+                    if (err != null && !err.isEmpty()) {
+                        if (err.startsWith("limit")) { switchNext(id, "limit"); return; }
+                        if (err.startsWith("logout")) { switchNext(id, "logout"); return; }
+                        failNow(id, "Jawaban gagal dibaca: " + err);
+                        return;
+                    }
+                    AnswerParse.Result r = AnswerParse.parse(text);
+                    if (r.items.isEmpty()) {
+                        // Balasan tanpa kode: skill belum terpasang / tidak aktif di akun ini. Buka layar chat supaya balasannya tetap bisa dibaca.
+                        finish();
+                        noteReset();
+                        AnswerA11y.flashError();
+                        AnswerA11y.toast("Jawaban tanpa kode. Skill scx-jawab belum terpasang di akun ini? Pasang lewat 🧩 Pasang skill.");
+                        setPanel(true);
+                        return;
+                    }
+                    AnswerA11y.showResult(highlightLines(r), r.info, true);
                     finish();
                     noteReset();
                 }
@@ -3015,8 +3070,10 @@ public class MainActivity extends BridgeActivity {
                                     AnswerOverlay.noteDone(msg.optLong("id", 0), msg.optString("err", ""));
                                 } else if ("answerResult".equals(type)) {
                                     AnswerOverlay.result(msg.optLong("id", 0), msg.optString("err", ""));
+                                } else if ("answerHighlight".equals(type)) {
+                                    AnswerOverlay.highlight(msg.optLong("id", 0), msg.optString("text", ""));
                                 } else if ("answerReply".equals(type)) {
-                                    // tidak dipakai lagi
+                                    AnswerOverlay.reply(msg.optLong("id", 0), msg.optString("text", ""), msg.optString("err", ""));
                                 } else if ("pasteCheck".equals(type)) {
                                     // Tombol Paste email ditekan: beri email akun sekali saja (tidak untuk sesi pengecekan latar belakang)
                                     JSONObject o = new JSONObject();
