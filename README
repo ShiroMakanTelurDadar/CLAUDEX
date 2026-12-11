@@ -130,7 +130,7 @@ One-time setup: the build needs a fixed debug signing key so every build has the
    ```
 
 3. In GitHub open Settings, Secrets and variables, Actions, and create a secret named `DEBUG_KEYSTORE_BASE64` with that text.
-4. Run the workflow. When it finishes, download the artifact `ClaudeAccountManager-apk` (kept for 3 days), unzip it, and install `app-debug.apk`.
+4. Run the workflow. When it finishes, download the artifact `Claudex-apk` (kept for 3 days), unzip it, and install `app-debug.apk`.
 
 Keep `debug.keystore` safe. If you lose it, the next build has a different signature and you must uninstall the old app first, which removes its data. Export your data before that.
 
@@ -289,7 +289,7 @@ Persiapan sekali saja: build butuh kunci debug yang tetap supaya semua build pun
    ```
 
 3. Di GitHub buka Settings, Secrets and variables, Actions, lalu buat secret bernama `DEBUG_KEYSTORE_BASE64` berisi teks itu.
-4. Jalankan workflow. Setelah selesai, unduh artifact `ClaudeAccountManager-apk` (disimpan 3 hari), ekstrak, lalu pasang `app-debug.apk`.
+4. Jalankan workflow. Setelah selesai, unduh artifact `Claudex-apk` (disimpan 3 hari), ekstrak, lalu pasang `app-debug.apk`.
 
 Simpan `debug.keystore` dengan aman. Kalau hilang, build berikutnya punya tanda tangan berbeda dan aplikasi lama harus dihapus dulu, sehingga datanya ikut hilang. Ekspor data sebelum itu.
 
