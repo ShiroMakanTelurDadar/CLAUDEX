@@ -42,6 +42,7 @@ public class AnswerA11y {
     private static WindowManager.LayoutParams sChatLp;
     private static boolean sBusy = false;
     private static float sDensity = 3f;
+    private static int sMinY = 0;   // batas atas: di bawah status bar (di area status bar sentuhan dicuri sistem)
 
     // ---------- Tombol ----------
     // Tampilkan tombol di pojok kiri atas (posisi terakhir diingat). alpha 0.1..1 = keburaman tombol.
@@ -125,11 +126,11 @@ public class AnswerA11y {
         sWm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         if (sWm == null) throw new IllegalStateException("WindowManager tidak ada");
 
-        final int size = dp(32);
+        final int size = dp(44);
         TextView b = new TextView(ctx);
         b.setText("▶︎");
         b.setTextColor(Color.WHITE);
-        b.setTextSize(13f);
+        b.setTextSize(18f);
         b.setGravity(Gravity.CENTER);
         b.setBackground(circle(0xFF0E7490, 0xFF7DD3FC));
         b.setAlpha(sAlpha);
@@ -137,8 +138,10 @@ public class AnswerA11y {
         int sbId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
         int sb = sbId > 0 ? ctx.getResources().getDimensionPixelSize(sbId) : dp(24);
         WindowManager.LayoutParams lp = smallParams(size);
-        lp.x = clampI(sp.getInt("bx", dp(4)), 0, Math.max(0, dm.widthPixels - size));
-        lp.y = clampI(sp.getInt("by", Math.max(0, (sb - size) / 2)), 0, Math.max(0, dm.heightPixels - size));
+        sMinY = sb + dp(8);
+        // Default: tepi kiri, sepertiga tinggi layar. Kunci baru bx2/by2 supaya posisi lama di status bar tidak dipakai lagi.
+        lp.x = clampI(sp.getInt("bx2", 0), 0, Math.max(0, dm.widthPixels - size));
+        lp.y = clampI(sp.getInt("by2", dm.heightPixels / 3), sMinY, Math.max(sMinY, dm.heightPixels - size));
         sBtnLp = lp;
         sBtn = b;
 
@@ -177,7 +180,7 @@ public class AnswerA11y {
                         H.removeCallbacks(hold);
                         DisplayMetrics m = v.getResources().getDisplayMetrics();
                         sBtnLp.x = clampI(startX + (int) dx, 0, Math.max(0, m.widthPixels - sBtnLp.width));
-                        sBtnLp.y = clampI(startY + (int) dy, 0, Math.max(0, m.heightPixels - sBtnLp.height));
+                        sBtnLp.y = clampI(startY + (int) dy, sMinY, Math.max(sMinY, m.heightPixels - sBtnLp.height));
                         try { sWm.updateViewLayout(sBtn, sBtnLp); } catch (Throwable ignored) { }
                         placeChat();
                         return true;
@@ -186,7 +189,7 @@ public class AnswerA11y {
                         H.removeCallbacks(hold);
                         if (held) return true;
                         if (moved) {
-                            sp.edit().putInt("bx", sBtnLp.x).putInt("by", sBtnLp.y).apply();
+                            sp.edit().putInt("bx2", sBtnLp.x).putInt("by2", sBtnLp.y).apply();
                         } else {
                             Host h = sHost;
                             if (h != null) h.onTap();
@@ -209,7 +212,7 @@ public class AnswerA11y {
     private static void buildChatButton(Context ctx, int size) {
         TextView c = new TextView(ctx);
         c.setText("💬");
-        c.setTextSize(13f);
+        c.setTextSize(18f);
         c.setGravity(Gravity.CENTER);
         c.setBackground(circle(0xFF475569, 0xFF7DD3FC));
         c.setAlpha(sAlpha);
