@@ -1,4 +1,4 @@
-package com.local.claudeaccountmanager;
+package com.claudex.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
