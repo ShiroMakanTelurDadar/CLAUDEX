@@ -51,8 +51,15 @@ jobs:
         run: |
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n</manifest>#' "$M"
-          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".AnswerCapture" android:exported="false" android:foregroundServiceType="mediaProjection" />\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.local.claudeaccountmanager.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
+          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".AnswerCapture" android:exported="false" android:foregroundServiceType="mediaProjection" />\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.claudex.app.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
           cat "$M"
+
+      - name: Nama aplikasi Claudex
+        run: |
+          set -e
+          S=android/app/src/main/res/values/strings.xml
+          sed -i 's#<string name="app_name">[^<]*</string>#<string name="app_name">Claudex</string>#; s#<string name="title_activity_main">[^<]*</string>#<string name="title_activity_main">Claudex</string>#' "$S"
+          grep -n "Claudex" "$S"
 
       - name: Tambahkan GeckoView (arm64 saja, supaya kecil)
         run: |
@@ -77,8 +84,8 @@ jobs:
           # Kecilkan APK: libxul.so (~130 MB) dikompres di dalam APK, bukan disimpan mentah (tanpa ini APK ~300 MB).
           sed -i "/^android {/a\    packagingOptions { jniLibs { useLegacyPackaging = true } }" app/build.gradle
 
-          mkdir -p app/src/main/java/com/local/claudeaccountmanager
-          cp ../native/*.java app/src/main/java/com/local/claudeaccountmanager/
+          mkdir -p app/src/main/java/com/claudex/app
+          cp ../native/*.java app/src/main/java/com/claudex/app/
           grep -n "geckoview\|abiFilters\|useLegacyPackaging\|resConfigs" app/build.gradle
 
       - name: Pasang kunci debug tetap
@@ -115,6 +122,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk ClaudeAccountManager.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk Claudex.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest ClaudeAccountManager.apk --title "APK terbaru" --notes "Build ${{ github.run_number }}" --target ${{ github.sha }}
+          gh release create latest Claudex.apk --title "APK terbaru" --notes "Build ${{ github.run_number }}" --target ${{ github.sha }}
