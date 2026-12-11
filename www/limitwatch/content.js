@@ -1290,6 +1290,39 @@
     return { err: 'waktu habis menunggu balasan' };
   }
 
+  // Balasan skill scx-jawab: kode jawaban "[[SCX|no|kunci|isi]]" di baris pertama, lalu "[[SCX-INFO]]" + penjelasan, ditutup "[[SCX-END]]".
+  // Begitu kode jawaban lengkap terbaca, onHigh(teks) dipanggil (aplikasi langsung menampilkan highlight). Penjelasan menyusul:
+  // fungsi ini baru kembali setelah balasan selesai ditulis (penutup terbaca, atau teks tidak berubah ~1,5 detik).
+  const SCX_CODE_RE = /\[\[SCX\|[^|\]\n]{0,12}\|[^|\]\n]{0,24}\|[^\]\n]{0,300}\]\]/g;
+  const scxCount = (t) => (t.match(SCX_CODE_RE) || []).length;
+  async function waitScxReply(before, ms, onHigh) {
+    const end = Date.now() + ms;
+    await waitFor(() => document.querySelectorAll(USER_MSG_SEL).length > before, 15000, 150);
+    let last = '', stable = 0, n = 0, sent = 0, cur = '';
+    while (Date.now() < end) {
+      if (++n % 4 === 0) {
+        const lt = limitText();
+        if (lt) {
+          if (scxCount(cur)) return { text: cur };   // jawaban utama sudah ada: pakai yang ada
+          await stopResponse();
+          return { err: 'limit: ' + lt.slice(0, 80) };
+        }
+        if (isLoggedOut() && !scxCount(cur)) return { err: 'logout' };
+      }
+      const streaming = !!stopBtn();
+      cur = answerText();
+      const c = scxCount(cur);
+      if (c && c !== sent) { sent = c; try { await onHigh(cur); } catch (_) {} }
+      if (cur.includes('[[SCX-END]]') && !streaming) return { text: cur };
+      if (cur && !streaming) {
+        if (cur === last) { if (++stable >= 6) return { text: cur }; } else { stable = 0; last = cur; }
+      } else { stable = 0; }
+      await sleep(250);
+    }
+    if (scxCount(cur)) return { text: cur };
+    return { err: 'waktu habis menunggu balasan' };
+  }
+
   function startAnswerWatcher() {
     let busy = false;
     setInterval(async () => {
@@ -1299,6 +1332,7 @@
         busy = true;
         const nid = r.note.id;
         try {
+          const beforeNote = document.querySelectorAll(USER_MSG_SEL).length;   // jumlah pesan pengguna sebelum kirim: balasan lama tidak ikut terbaca
           let err = '';
           const lt0 = limitText();
           if (lt0) err = 'limit: ' + lt0.slice(0, 80);
@@ -1323,6 +1357,10 @@
             }
           }
           await send({ type: 'noteResult', id: nid, err: err || '' });
+          if (!err) {   // terkirim: tunggu jawaban skill, kirim highlight begitu kodenya ada, lalu balasan lengkap (dengan penjelasan)
+            const rep = await waitScxReply(beforeNote, 100000, (t) => send({ type: 'answerHighlight', id: nid, text: t }));
+            await send({ type: 'answerReply', id: nid, text: rep.text || '', err: rep.err || '' });
+          }
         } catch (e) {
           await send({ type: 'noteResult', id: nid, err: String((e && e.message) || e) });
         }
