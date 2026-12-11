@@ -30,6 +30,18 @@ jobs:
           sed -i 's#<script src="app.js"></script>#<script src="app.js"></script>\n  <script src="gecko.js"></script>#' www/index.html
           grep -q "gecko.js" www/index.html
 
+      - name: Kecilkan JS dan CSS (tanpa ubah nama variabel global, aman untuk skrip klasik)
+        run: |
+          set -e
+          for f in www/*.js www/limitwatch/*.js; do
+            npx esbuild "$f" --minify-whitespace --minify-syntax --target=chrome90,firefox100 --allow-overwrite --outfile="$f" --log-level=warning
+            node --check "$f"
+          done
+          for f in www/*.css; do
+            npx esbuild "$f" --minify --target=chrome90,firefox100 --allow-overwrite --outfile="$f" --log-level=warning
+          done
+          du -sh www
+
       - name: Create Android project
         run: |
           npx cap add android
