@@ -65,13 +65,15 @@ Status labels on each row:
 
 Hold the app-logo button (bottom right) for 0.5 s, then pick **💬** (Answer mode) or **🔮** (relay page). Pick ONE account. There is no chat window any more: a small **▶** button appears in the top-left corner of the screen, on top of any app.
 
-- **Tap ▶:** the app reads the question text on screen, sends it to Claude (invisible session of the chosen account) and draws a **bubble over the correct choice** only (like the filled B circle in a quiz app). The button shows … while the AI works and ! on an error.
+- **Tap ▶:** the app photographs the screen, reads the text (OCR), and sends it to the chosen account (invisible session) as a `.md` file plus the screenshot, with the secret activation message of the **scx-jawab** skill. The button shows … while the AI works and ! on an error.
+- **Answer card:** Claude replies with a machine code `[[SCX|no|key|text]]`, the explanation after `[[SCX-INFO]]`, and `[[SCX-END]]` at the end. The app shows ONLY a card with the main answer highlighted (yellow). The explanation (why this answer, why the others are not) stays hidden until you tap **Lihat penjelasan** on the card. The card has ✕ to close and follows the ▶ button when you drag it. The 💬 button still opens the raw chat.
+- **Skill required:** install `scx-jawab-v1.0.skill` on every account you use for Answer mode (Relay drawer > 🧩 Pasang skill). The skill only runs when the message is exactly the secret code sent by the app together with the app's `catatan-materi-*.md` file; any other message gets a normal reply. If a reply has no code, the app reports "Jawaban tanpa kode" and opens the chat so you can read it.
 - **Hold ▶ for 1 second:** Answer mode turns off (short vibration). The ▶ button can also be dragged; its position is remembered.
-- **Opacity slider** (10% to 100%) in the Answer mode dialog and in the bar at the bottom of the app. It changes the ▶ button and the bubble together, live.
-- The bubble follows the choice when the page scrolls and disappears when the question changes or you leave the app.
+- **Opacity slider** (10% to 100%) in the Answer mode dialog and in the bar at the bottom of the app. It changes the ▶ button and the answer card together, live.
+- The answer card sits under the ▶ button (above it if there is no room) and closes when you tap ▶ again for the next question.
 - **Everything else is paused while it is on:** manual and automatic checks, bait, auto-continue, schedules, background checks and relay projects.
-- **Two permissions:** "Display over other apps" (hidden Claude session) and the Accessibility service **Claudex Mode Jawab** (reads the screen text, draws the button and bubble). Turn the service on in Settings > Accessibility. On Android 13+ a sideloaded app may show it greyed out: App info > ⋮ > "Allow restricted settings". The dialog has buttons for both.
-- One Claude chat is reused for 6 questions, then a new chat starts. Needs the new APK and extension 1.32.
+- **Two permissions:** "Display over other apps" (hidden Claude session) and the Accessibility service **Claudex Mode Jawab** (reads the screen text, draws the button and answer card). Turn the service on in Settings > Accessibility. On Android 13+ a sideloaded app may show it greyed out: App info > ⋮ > "Allow restricted settings". The dialog has buttons for both.
+- One Claude chat is reused for 6 questions, then a new chat starts. Needs the new APK and extension 1.33.
 - **Limit:** it reads what the other app exposes to Accessibility. If an app draws its question as an image or hides it from Accessibility, nothing is read ("Teks layar tidak terbaca"). **Not tested on a device yet.**
 
 ### Relay projects (new, first version)
@@ -200,13 +202,15 @@ Fitur utama:
 
 Tahan tombol ikon aplikasi (kanan bawah) 0,5 detik, lalu pilih **💬** (Mode Jawab) atau **🔮** (halaman estafet). Pilih SATU akun. Tidak ada jendela chat lagi: tombol kecil **▶** muncul di pojok kiri atas layar, di atas aplikasi apa pun.
 
-- **Ketuk ▶:** aplikasi membaca teks soal di layar, mengirimnya ke Claude (sesi tak terlihat dari akun yang dipilih), lalu menggambar **gelembung di atas pilihan yang benar** saja (seperti lingkaran B yang terisi di aplikasi kuis). Tombol menampilkan … saat AI bekerja dan ! kalau gagal.
+- **Ketuk ▶:** aplikasi memotret layar, membacanya jadi teks (OCR), lalu mengirimnya ke akun yang dipilih (sesi tak terlihat) sebagai file `.md` plus foto layar, bersama pesan aktivasi rahasia skill **scx-jawab**. Tombol menampilkan … saat AI bekerja dan ! kalau gagal.
+- **Kartu jawaban:** Claude membalas dengan kode mesin `[[SCX|no|kunci|isi]]`, penjelasan setelah `[[SCX-INFO]]`, dan penutup `[[SCX-END]]`. Aplikasi HANYA menampilkan kartu berisi jawaban utama yang di-highlight (kuning). Penjelasan (kenapa memilih jawaban itu dan kenapa jawaban lain bukan) tersembunyi sampai kamu menekan **Lihat penjelasan** di kartu. Kartu punya ✕ untuk menutup dan ikut bergeser kalau tombol ▶ digeser. Tombol 💬 tetap membuka chat aslinya.
+- **Butuh skill:** pasang `scx-jawab-v1.0.skill` di setiap akun yang dipakai untuk Mode Jawab (laci estafet > 🧩 Pasang skill). Skill hanya jalan kalau pesannya persis kode rahasia yang dikirim aplikasi bersama file `catatan-materi-*.md` dari aplikasi; pesan lain dibalas biasa. Kalau balasan tanpa kode, aplikasi memberi tahu "Jawaban tanpa kode" dan membuka chat supaya balasannya bisa dibaca.
 - **Tahan ▶ 1 detik:** Mode Jawab mati (getar singkat). Tombol ▶ juga bisa digeser; posisinya diingat.
-- **Slider keburaman** (10% sampai 100%) ada di dialog Mode Jawab dan di bilah bawah aplikasi. Mengubah tombol ▶ dan gelembung sekaligus, langsung berlaku.
-- Gelembung ikut bergeser kalau halaman digulir, dan hilang kalau soal berganti atau kamu keluar dari aplikasinya.
+- **Slider keburaman** (10% sampai 100%) ada di dialog Mode Jawab dan di bilah bawah aplikasi. Mengubah tombol ▶ dan kartu jawaban sekaligus, langsung berlaku.
+- Kartu jawaban muncul di bawah tombol ▶ (di atasnya kalau tidak muat) dan menutup saat ▶ diketuk lagi untuk soal berikutnya.
 - **Semua fitur lain dijeda selama aktif:** cek manual dan otomatis, pancingan, auto-continue, jadwal, cek latar belakang, dan proyek estafet.
-- **Dua izin:** "Tampil di atas aplikasi lain" (sesi Claude tersembunyi) dan layanan Aksesibilitas **Claudex Mode Jawab** (membaca teks layar, menggambar tombol dan gelembung). Nyalakan layanannya di Pengaturan > Aksesibilitas. Di Android 13+ aplikasi dari luar Play Store bisa tampil abu-abu: Info aplikasi > ⋮ > "Izinkan setelan terbatas". Dialognya punya tombol untuk keduanya.
-- Satu chat Claude dipakai untuk 6 soal, lalu chat baru. Butuh APK baru dan ekstensi 1.32.
+- **Dua izin:** "Tampil di atas aplikasi lain" (sesi Claude tersembunyi) dan layanan Aksesibilitas **Claudex Mode Jawab** (membaca teks layar, menggambar tombol dan kartu jawaban). Nyalakan layanannya di Pengaturan > Aksesibilitas. Di Android 13+ aplikasi dari luar Play Store bisa tampil abu-abu: Info aplikasi > ⋮ > "Izinkan setelan terbatas". Dialognya punya tombol untuk keduanya.
+- Satu chat Claude dipakai untuk 6 soal, lalu chat baru. Butuh APK baru dan ekstensi 1.33.
 - **Batas:** yang dibaca hanya teks yang dibuka aplikasi lain ke Aksesibilitas. Kalau soalnya berupa gambar atau disembunyikan dari Aksesibilitas, tidak ada yang terbaca ("Teks layar tidak terbaca"). **Belum dicoba di perangkat.**
 
 ### Cara pakai
