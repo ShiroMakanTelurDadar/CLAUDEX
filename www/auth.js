@@ -69,7 +69,7 @@
   const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';   // 1 px kosong: tema tanpa gambar
   const themeAsset = (name) => (window.Theme && Theme.noImages && Theme.noImages())
     ? BLANK_IMG
-    : 'assets/' + name + '-' + (ASSET_SUFFIX[themeId()] || 'petronas') + '.jpg';
+    : 'assets/' + name + '-' + (ASSET_SUFFIX[themeId()] || 'petronas') + '.webp';
   const media = {
     // Gambar bawaan dan gambar buatan pengguna terikat ke tema yang sedang dipakai
     get DEFAULT_URL() { return themeAsset('login'); },         // gambar bawaan halaman login
@@ -420,7 +420,7 @@
     panel,
   );
   const foot = h('footer', { class: 'auth-foot' },
-    h('img', { class: 'auth-logo', src: 'assets/logo.gif', alt: 'Logo' }),
+    h('img', { class: 'auth-logo', src: 'assets/logo.webp', alt: 'Logo' }),
     h('b', { text: 'ShiroNeko' }),
     h('span', { text: '© Eternals Studio 2026' }),
     h('span', { class: 'thanks', text: 'Thanks for your support' }),
