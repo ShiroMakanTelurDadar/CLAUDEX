@@ -700,7 +700,7 @@ const stamp = () => {
 
 // Simpan teks sebagai file. Di aplikasi lewat plugin native (folder Download), di browser lewat unduhan biasa.
 async function saveBackupFile(json) {
-  const name = `claude-account-manager-${stamp()}.json`;
+  const name = `claudex-${stamp()}.json`;
   const G = P.GeckoBrowser;
   if (native && G && G.saveFile) {
     try {
