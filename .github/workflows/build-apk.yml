@@ -38,33 +38,9 @@ jobs:
       - name: Manifest (izin notifikasi + layar GeckoView)
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n</manifest>#' "$M"
-          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".AnswerA11y" android:exported="false" android:label="Claudex Mode Jawab" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/answer_a11y" /></service>\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.local.claudeaccountmanager.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n</manifest>#' "$M"
+          sed -i 's#</application>#    <activity android:name=".MainActivity$GeckoActivity" android:exported="false" android:theme="@style/AppTheme.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />\n    <service android:name=".MainActivity$KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".MainActivity$BgCheckService" android:exported="false" android:foregroundServiceType="dataSync" />\n    <service android:name=".AnswerCapture" android:exported="false" android:foregroundServiceType="mediaProjection" />\n    <receiver android:name=".MainActivity$BgReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /><action android:name="com.local.claudeaccountmanager.BG_RUN" /></intent-filter></receiver>\n    </application>#' "$M"
           cat "$M"
-
-      - name: Resource layanan Aksesibilitas (Mode Jawab)
-        run: |
-          set -e
-          R=android/app/src/main/res
-          mkdir -p "$R/xml" "$R/values"
-          cat > "$R/xml/answer_a11y.xml" <<'XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
-              android:canRetrieveWindowContent="true"
-              android:notificationTimeout="200"
-              android:description="@string/answer_a11y_desc" />
-          XML
-          cat > "$R/values/answer_strings.xml" <<'XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="answer_a11y_desc">Claudex Mode Jawab membaca teks di layar hanya saat tombol kecil di pojok kiri atas diketuk, lalu menampilkan gelembung penanda jawaban di atas aplikasi lain.</string>
-          </resources>
-          XML
-          grep -q answer_a11y "$R/xml/answer_a11y.xml"
-          grep -q answer_a11y_desc "$R/values/answer_strings.xml"
 
       - name: Tambahkan GeckoView (arm64 saja, supaya kecil)
         run: |
@@ -84,6 +60,8 @@ jobs:
           # Buang bahasa resource yang tidak dipakai dari library pihak ketiga
           sed -i "/defaultConfig {/a\        resConfigs 'en', 'id'" app/build.gradle
           sed -i "/^dependencies {/a\    implementation 'org.mozilla.geckoview:geckoview-arm64-v8a:$GV'" app/build.gradle
+          # OCR di HP untuk Mode Jawab (ML Kit, model Latin ikut dibundel, tanpa internet)
+          sed -i "/^dependencies {/a\    implementation 'com.google.mlkit:text-recognition:16.0.1'" app/build.gradle
           # Kecilkan APK: libxul.so (~130 MB) dikompres di dalam APK, bukan disimpan mentah (tanpa ini APK ~300 MB).
           sed -i "/^android {/a\    packagingOptions { jniLibs { useLegacyPackaging = true } }" app/build.gradle
 
