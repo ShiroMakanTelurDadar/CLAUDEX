@@ -1,4 +1,4 @@
-package com.local.claudeaccountmanager;
+package com.claudex.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
