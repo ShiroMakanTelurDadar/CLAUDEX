@@ -1,4 +1,4 @@
-package com.local.claudeaccountmanager;
+package com.claudex.app;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
@@ -842,7 +842,7 @@ public class MainActivity extends BridgeActivity {
                 if (wake == null) {
                     PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                     if (pm != null) {
-                        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudeaccountmanager:keepalive");
+                        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudex:keepalive");
                         wake.setReferenceCounted(false);
                         wake.acquire();
                     }
@@ -1580,7 +1580,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     public static class BgScheduler {
-        static final String ACTION_RUN = "com.local.claudeaccountmanager.BG_RUN";
+        static final String ACTION_RUN = "com.claudex.app.BG_RUN";
 
         static int mins(String hhmm) {
             try {
@@ -1769,7 +1769,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
-                    wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudeaccountmanager:bgcheck");
+                    wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "claudex:bgcheck");
                     wake.setReferenceCounted(false);
                     wake.acquire(30 * 60 * 1000L);
                 }
