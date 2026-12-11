@@ -882,12 +882,12 @@
   const ACT_DIST = 72;       // jarak ikon dari tombol (px)
   function buildHandle() {
     if (document.getElementById('pgHandle')) return;
-    const h = el('button', { id: 'pgHandle', type: 'button', class: 'pghandle', 'aria-label': 'Tahan untuk membuka Claudex estafet atau Mode Jawab' }, el('img', { src: 'assets/logo-icon.png', alt: '', draggable: 'false' }));
+    const h = el('button', { id: 'pgHandle', type: 'button', class: 'pghandle', 'aria-label': 'Tahan untuk membuka Claudex estafet atau Mode Jawab' }, el('img', { src: 'assets/logo-icon.webp', alt: '', draggable: 'false' }));
     const shield = el('div', { id: 'pgShield', class: 'pgshield' });
     // dx, dy = arah ikon dari pusat tombol; delay = jeda munculnya (ms)
     const ACTS = [
       { key: 'estafet', icon: '🔮', label: 'Claudex estafet', dx: 0, dy: -1, delay: 0, run: () => openList() },
-      { key: 'jawab', icon: '💬', label: 'Mode Jawab', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
+      { key: 'jawab', icon: '🔒', label: 'Mode Jawab (terkunci)', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
     ];
     const actEls = ACTS.map((a) => {
       const b = el('button', { type: 'button', class: 'pgact', 'aria-label': a.label, title: a.label, text: a.icon });
