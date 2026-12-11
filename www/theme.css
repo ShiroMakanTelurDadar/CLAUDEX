@@ -15,7 +15,7 @@
 .ctheme:active i { transform: scale(.94); }
 .ctheme.on i { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(var(--sky-rgb), .22); }
 .ctheme.locked i { opacity: .55; filter: saturate(.6); }
-/* Tanda fitur Premium: gambar (assets/premium-badge.png), menempel di sudut tombol fitur */
+/* Tanda fitur Premium: gambar (assets/premium-badge.webp), menempel di sudut tombol fitur */
 .pbadge { position: absolute; top: -10px; right: 6px; width: 40px; height: auto; pointer-events: none; z-index: 2; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .65)); }
 .pbadge.sm { top: -8px; right: -3px; width: 30px; }
 .ctheme { position: relative; }
