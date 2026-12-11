@@ -1978,6 +1978,9 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onChat() { togglePanel(); }
 
+            @Override
+            public void onAlpha(float a) { if (sCtx != null) setAlpha(sCtx, a); }
+
         };
 
         static void start(final Context ctx, final String accountId, final String email, final float alpha) {
@@ -2327,6 +2330,7 @@ public class MainActivity extends BridgeActivity {
                     if (!enough && dt < 500) { H.postDelayed(poll[0], 50); return; }
                     Bitmap bm = AnswerCapture.grab();
                     AnswerA11y.hideForCapture(false);
+                    AnswerA11y.showLoading();
                     if (sRoot != null) sRoot.setVisibility(View.VISIBLE);
                     if (id != sId || !sActive) return;
                     if (bm == null) { failNow(id, "Layar belum bisa difoto. Coba lagi."); return; }
