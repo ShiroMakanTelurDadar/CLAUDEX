@@ -990,7 +990,7 @@ async function applyHistImg() {
   if (histImgUrl) { URL.revokeObjectURL(histImgUrl); histImgUrl = null; }
   histImgEl.classList.toggle('isdefault', !(rec && rec.blob));   // gambar bawaan tema punya posisi sendiri (lihat theme.css)
   if (rec && rec.blob) { histImgUrl = URL.createObjectURL(rec.blob); img.src = histImgUrl; }
-  else img.src = (window.Auth && Auth.media && Auth.media.HIST_DEFAULT_URL) || 'assets/history-petronas.jpg';
+  else img.src = (window.Auth && Auth.media && Auth.media.HIST_DEFAULT_URL) || 'assets/history-petronas.webp';
 }
 
 // Gambar beranda: buatan pengguna (Control > Tampilan > Beranda); kosong = gambar bawaan
@@ -1006,7 +1006,7 @@ async function applyHomeImg() {
   try { rec = window.Auth && Auth.media ? await Auth.media.get('home') : null; } catch {}
   if (homeImgUrl) { URL.revokeObjectURL(homeImgUrl); homeImgUrl = null; }
   if (rec && rec.blob) { homeImgUrl = URL.createObjectURL(rec.blob); box.firstChild.src = homeImgUrl; box.classList.add('on'); }
-  else { box.firstChild.src = (window.Auth && Auth.media && Auth.media.HOME_DEFAULT_URL) || 'assets/home-petronas.jpg'; box.classList.add('on'); }
+  else { box.firstChild.src = (window.Auth && Auth.media && Auth.media.HOME_DEFAULT_URL) || 'assets/home-petronas.webp'; box.classList.add('on'); }
  } catch (e) { console.error('homeimg', e); }
 }
 window.addEventListener('cam:homebg', applyHomeImg);
