@@ -13,10 +13,12 @@ final class AnswerParse {
     static final class Item {
         final String no, key, text;
         Item(String no, String key, String text) { this.no = no; this.key = key; this.text = text; }
-        // Teks highlight satu baris, mis. "B. 12 km/jam" atau "isi jawaban" untuk soal isian
+        // Teks highlight satu baris, sama dengan baris berceklis di chat: "✅ JAWABAN UTAMA, soal 13: B. Balantidium coli"
         String line() {
             boolean noKey = key.isEmpty() || key.equals("-");
-            return noKey ? text : (text.isEmpty() ? key : key + ". " + text);
+            String ans = noKey ? text : (text.isEmpty() ? key : key + ". " + text);
+            String soal = no.isEmpty() || no.equals("-") || no.equals("0") ? "" : ", soal " + no;
+            return "✅ JAWABAN UTAMA" + soal + ": " + ans;
         }
     }
 
@@ -29,6 +31,9 @@ final class AnswerParse {
 
     // Tiga kolom tidak boleh memuat | ] atau baris baru, sesuai aturan skill
     private static final Pattern CODE = Pattern.compile("\\[\\[SCX\\|([^|\\]\\n]{0,12})\\|([^|\\]\\n]{0,24})\\|([^\\]\\n]{0,300})\\]\\]");
+    // Baris berceklis. Tanda ">", "**", dan ✅ boleh ada atau tidak (tergantung cara halaman mengubah balasan jadi teks)
+    private static final Pattern MAIN = Pattern.compile(
+            "(?m)^[ \\t>*_]*(?:✅\\uFE0F?[ \\t*_]*)?JAWABAN UTAMA(?:[ \\t]*,[ \\t]*soal[ \\t]+([^:\n]{1,12}?))?[ \\t*_]*:[ \\t]*(.+)$");
     private static final String INFO = "[[SCX-INFO]]";
     private static final String END = "[[SCX-END]]";
     private static final Pattern ANY_TOKEN = Pattern.compile("\\[\\[SCX[^\\]\\n]*\\]\\]");
@@ -52,6 +57,22 @@ final class AnswerParse {
             for (Item it : r.items) if (it.no.equals(no) && it.key.equals(key) && it.text.equals(text)) { dup = true; break; }
             if (!dup) r.items.add(new Item(no, key, text));
             lastEnd = m.end();
+        }
+        // Baris berceklis diutamakan (hanya yang sebelum penjelasan), asal jumlahnya tidak kurang dari kode jawaban
+        int infoAt = s.indexOf(INFO);
+        Matcher mm = MAIN.matcher(infoAt >= 0 ? s.substring(0, infoAt) : s);
+        ArrayList<Item> marked = new ArrayList<>();
+        int markEnd = -1;
+        while (mm.find()) {
+            String no = clean(mm.group(1), 12);
+            String text = clean(mm.group(2), 190).replaceAll("[*_ ]+$", "").replaceAll("^[*_ ]+", "");
+            if (!text.isEmpty()) marked.add(new Item(no, "", text));
+            markEnd = mm.end();
+        }
+        if (!marked.isEmpty() && marked.size() >= r.items.size()) {
+            r.items.clear();
+            r.items.addAll(marked);
+            lastEnd = Math.max(lastEnd, markEnd);
         }
         if (r.items.isEmpty()) return r;
 
