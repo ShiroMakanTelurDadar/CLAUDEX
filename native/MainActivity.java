@@ -202,16 +202,10 @@ public class MainActivity extends BridgeActivity {
             call.resolve();
         }
 
-        static final boolean ANSWER_LOCKED = true;
         // Mode Jawab: tombol ▶ dan 💬 di atas aplikasi lain. ▶ memotret layar, OCR, lalu kirim ke Claude sebagai file .md. Semua fitur lain dijeda selama aktif.
         // Butuh izin "Tampil di atas aplikasi lain" dan izin rekam layar (dialog sistem tiap kali dimulai). TIDAK butuh layanan Aksesibilitas.
         @PluginMethod
         public void answerStart(PluginCall call) {
-            // Mode Jawab dikunci: masih tahap pengembangan. Ubah ANSWER_LOCKED ke false untuk membuka lagi.
-            if (ANSWER_LOCKED) {
-                call.reject("locked");
-                return;
-            }
             Context c = getContext().getApplicationContext();
             if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(c)) {
                 call.reject("overlay");
