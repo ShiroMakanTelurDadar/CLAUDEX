@@ -2481,16 +2481,10 @@ public class MainActivity extends BridgeActivity {
             });
         }
 
-        // Baris highlight untuk kartu: satu per jawaban utama. Kalau ada lebih dari satu soal, diberi awalan nomor soal.
+        // Baris highlight untuk kartu: satu baris berceklis per jawaban utama (nomor soal sudah ada di dalamnya)
         private static String[] highlightLines(AnswerParse.Result r) {
-            boolean multi = false;
-            for (int i = 1; i < r.items.size(); i++) if (!r.items.get(i).no.equals(r.items.get(0).no)) { multi = true; break; }
             String[] out = new String[r.items.size()];
-            for (int i = 0; i < out.length; i++) {
-                AnswerParse.Item it = r.items.get(i);
-                boolean showNo = multi && !it.no.isEmpty() && !"0".equals(it.no);
-                out[i] = (showNo ? it.no + ") " : "") + it.line();
-            }
+            for (int i = 0; i < out.length; i++) out[i] = r.items.get(i).line();
             return out;
         }
 
