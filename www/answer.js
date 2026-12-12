@@ -9,8 +9,6 @@
 (function () {
   'use strict';
   const G = () => (typeof P !== 'undefined' && P.GeckoBrowser) || null;
-  // Mode Jawab dikunci: masih tahap pengembangan. Ubah LOCKED ke false (dan ANSWER_LOCKED di MainActivity.java) untuk membuka lagi.
-  const LOCKED = true;
   const state = { active: false, name: '', alpha: 0.7 };
   let modalEl = null, bannerEl = null;
 
@@ -66,7 +64,6 @@
   }
 
   async function start(a) {
-    if (LOCKED) { openLocked(); return; }
     const g = G();
     if (!native || !g || !g.answerStart) { toast('Mode Jawab butuh APK terbaru.'); return; }
     if (window.Relay && Relay.isRunning && Relay.isRunning()) { toast('Proyek estafet sedang berjalan. Hentikan dulu, lalu buka Mode Jawab.', 6500); return; }
@@ -95,19 +92,7 @@
     setActive(false);
   }
 
-  // Dialog kunci: Mode Jawab belum bisa dipakai, tunggu update berikutnya.
-  function openLocked() {
-    if (modalEl) return;
-    const box = el('div', { class: 'ansbox', role: 'dialog', 'aria-label': 'Mode Jawab terkunci' },
-      el('h3', { text: '🔒 Mode Jawab terkunci' }),
-      el('p', { class: 'anshelp', text: 'Fitur ini masih dalam tahap pengembangan dan belum bisa dipakai. Tunggu update selanjutnya ya.' }),
-      el('button', { type: 'button', class: 'ansno', text: 'Oke', onclick: closePicker }));
-    modalEl = el('div', { class: 'ansmodal', onclick: (e) => { if (e.target === modalEl) closePicker(); } }, box);
-    document.body.append(modalEl);
-  }
-
   async function open() {
-    if (LOCKED) { openLocked(); return; }
     if (state.active) { toast('Mode Jawab sedang aktif. Ketuk Matikan di bawah, atau tahan ▶ 1 detik.'); return; }
     if (modalEl) return;
     const g = G();
@@ -141,7 +126,6 @@
   }
 
   async function sync() {
-    if (LOCKED) return;
     const g = G();
     if (!native || !g || !g.answerState) return;
     try {
