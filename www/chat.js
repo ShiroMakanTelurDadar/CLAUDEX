@@ -887,7 +887,7 @@
     // dx, dy = arah ikon dari pusat tombol; delay = jeda munculnya (ms)
     const ACTS = [
       { key: 'estafet', icon: '🔮', label: 'Claudex estafet', dx: 0, dy: -1, delay: 0, run: () => openList() },
-      { key: 'jawab', icon: '🔒', label: 'Mode Jawab (terkunci)', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
+      { key: 'jawab', icon: '💬', label: 'Mode Jawab', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
     ];
     const actEls = ACTS.map((a) => {
       const b = el('button', { type: 'button', class: 'pgact', 'aria-label': a.label, title: a.label, text: a.icon });
