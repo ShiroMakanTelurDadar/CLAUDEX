@@ -332,3 +332,21 @@ log -> kirim tahap berikutnya dengan akun yang sama. Kalau zip belum terunduh, n
 Kejadian lain (limit, gagal, syarat Wi-Fi/charger, zip besar di data seluler, aplikasi dibuka, pecah tahap) diserahkan kembali ke JS lewat
 hasil `bait` (`res.chain`). Dimatikan lewat Pengaturan estafet ("Lanjutkan tahap di latar belakang").
 Prompt tahap berikutnya disusun JS di depan dengan placeholder `@@PROGRESS@@`; native hanya mengisi bagian progres dari hasil tahap sebelumnya.
+
+---
+
+## Fitur dari Claudex Windows (Android)
+
+- **Claudex vid:** tahap kecil, Scan model, form Asset Video (jeda aset, GLB/VRM ringan), persetujuan ilustrasi, tahap Gerak dan lelucon, lanjut dari chat yang sama kalau waktu habis.
+- **📂 Ekstrak:** di Android menghasilkan satu zip "siap render" di `Download/Claudex/<proyek>/`, dengan aset asli sudah terpasang di `public/`. Pindahkan ke PC, ekstrak, lalu jalankan `render.bat`. HP tidak merender video.
+- **Pasang skill (🧩):** update lewat "Upload new version", judul skill bisa diisi, dan ada Hapus skill dari akun. Pasang skill shirovideo v2.35 atau lebih baru di semua akun.
+- Akun ganda digabung otomatis.
+- Tidak ikut (khusus Windows): pembaruan otomatis, seret-lepas file, dialog narasi.
+
+**Belum diuji di HP maupun di claude.ai sungguhan.**
+
+## Buat narasi di HP
+
+Form Asset Video > Suara dan Subtitle > **Buat narasi di aplikasi**. Salin teks tiap bagian, buat suara di Fish Audio, pilih filenya, lalu aplikasi membuat `narration.mp3` dan `narration.srt`.
+Seperti narasi_tool: dialog satu karakter digabung per file (maks 500 karakter), giliran dipisah `[long pause]`. Aplikasi memotong di jeda suara; potongan bisa didengar dan digeser. Waktu subtitle diperkirakan dari panjang teks dan jeda suara.
+MP3 dibuat dengan `@breezystack/lamejs` 1.2.7 (LGPL-3.0, `www/vendor/`). Uji: `node test/test_narasihp.js`.

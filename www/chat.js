@@ -40,6 +40,9 @@
   const name = (a) => (typeof shortName === 'function' ? shortName(a.name) : a.name);
   const accs = () => (typeof accounts !== 'undefined' ? accounts : []);
   const jp = (rest) => `${curName}/${rest}`;
+  // Form aset: saat jeda aset, atau proyek selesai HANYA kalau diminta lewat ✎ Revisi > Upload ulang aset
+  let assetFor = '';
+  const assetMode = () => !!(job && job.type === 'shiro' && job.plan && (job.status === 'waiting_assets' || (job.status === 'done' && assetFor === curName)) && !running());
   const running = () => !!(R() && R().isRunning && R().isRunning(curName));
   const hhmm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
@@ -77,11 +80,19 @@
       case 'no-account': return 'Tidak ada akun yang bisa dipakai. Cek login akun.';
       case 'chat-del': return `Chat lama dihapus${acc}.`;
       case 'chat-del-fail': return `Gagal menghapus chat lama${acc} (percobaan ${o.try}).`;
+      case 'assets': return `${o.files} file aset dikirim. Langkah ${o.tag} ditambahkan.`;
+      case 'revision': return `Revisi ${o.n} diminta. Langkah ${o.tag} ditambahkan.`;
       case 'split-start': return `Memecah tahap ${o.tag || ''} jadi tahap yang lebih kecil...`;
       case 'split-ok': return `Tahap berhasil dipecah. Rencana sekarang ${o.steps} langkah.`;
       case 'stage-fail': return `Langkah ${o.tag} gagal di ${shortName(o.account || '')} (tanpa zip).`;
       case 'no-zip': return `Langkah ${o.tag}: zip belum terunduh (percobaan ${o.try}).`;
       case 'cancelled': return 'Dibatalkan.';
+      case 'wait-assets': return 'Jeda: naskah dan narasi sudah jadi. Menunggu aset dari kamu.';
+      case 'assets-skip': return 'Lanjut tanpa aset.';
+      case 'ilus-siap': return `Contoh ilustrasi siap (${o.video} video). Menunggu persetujuan kamu.`;
+      case 'ilus-kurang': return `Langkah ${o.tag}: contoh video belum ada, diminta ulang (percobaan ${o.try}).`;
+      case 'ilus-setuju': return 'Ilustrasi disetujui. Lanjut ke tahap berikutnya.';
+      case 'ilus-revisi': return `Revisi ilustrasi ${o.n} dikirim${o.gambar ? ` (${o.gambar} gambar)` : ''}.`;
       case 'done': return `Proyek selesai${o.total ? ` · total ${RC.fmtDur(o.total)} (kerja ${RC.fmtDur(o.work)}${o.wait >= 1000 ? ', tunggu limit ' + RC.fmtDur(o.wait) : ''})` : ''}.`;
       case 'failed': return 'Gagal: ' + (o.msg || '');
       case 'error': return 'Error: ' + (o.msg || '');
@@ -102,7 +113,7 @@
     const evs = [];
     for (const l of String(logTxt || '').split('\n')) { if (!l) continue; try { evs.push(JSON.parse(l)); } catch (_) {} }
     // Penanda perubahan: panjang log + status + jumlah balasan
-    const mark = `${curName}|${evs.length}|${job && job.status}|${job && job.seq}|${job && job.lastAccount}|${job && job.current}|${running() ? 1 : 0}|${job && job.type}|${job && job.plan ? 1 : 0}`;
+    const mark = `${curName}|${evs.length}|${job && job.status}|${job && job.seq}|${job && job.lastAccount}|${job && job.current}|${running() ? 1 : 0}|${job && job.type}|${job && job.plan ? job.plan.steps.length : 0}|${(job && job.illus && job.illus.n) || 0}`;
     if (mark === timeline) return null;
     pendingMark = mark;   // baru dianggap tampil setelah berhasil digambar (kalau galat, dicoba lagi di detik berikutnya)
 
@@ -143,6 +154,24 @@
       const lastT = evs.length ? evs[evs.length - 1].t : Date.now();
       kids.push(el('div', { class: 'cpmsg sys fin', text: `${hhmm(lastT)}  ✓ Proyek selesai.` }));
     }
+    // Contoh ilustrasi menunggu persetujuan: video + gambar, tombol Setujui / Revisi
+    if (job && job.status === 'waiting_review' && !running() && window.IllusReview) {
+      try { kids.push(await window.IllusReview.node({ name: curName, job })); } catch (e) { kids.push(el('div', { class: 'cpmsg sys warn', text: 'Contoh ilustrasi tidak bisa dibuka: ' + ((e && e.message) || e) })); }
+    }
+    // Form Asset Video (daftar aset dari zip), hanya saat assetMode(). Dikirim lewat tombol ➤, bukan ▶.
+    if (assetMode() && window.AssetForm) {
+      try {
+        const gate = job.status === 'waiting_assets';
+        const zip = (gate ? job.plan.steps.find((s) => s.gate) : job.plan.steps[job.plan.steps.length - 1]).zip;
+        if ((await fs.list(jp('Out'))).some((f) => f.path === zip)) {
+          kids.push(window.AssetForm.node({ name: curName, zip, gate }));
+          if (!gate) kids.push(el('button', { type: 'button', class: 'btn-g rb', text: 'Batal upload aset', onclick: () => { assetFor = ''; refreshAll(true); } }));
+        }
+      } catch (_) { /* tanpa form kalau zip tidak terbaca */ }
+    }
+    if (job && job.type === 'shiro' && job.plan && !running() && !assetMode() && job.status !== 'done' && job.status !== 'cancelled' && job.status !== 'waiting_review' && window.AssetForm) {
+      kids.push(window.AssetForm.latarButton(curName, () => inputEl.value.trim()));
+    }
     if (running() && !finished) {
       waitEl = el('div', { class: 'cpmsg ai wait', text: `Bekerja${job && job.lastAccount ? ' di ' + shortName(job.lastAccount) : ''}...` });
       kids.push(waitEl);
@@ -155,6 +184,26 @@
 
   // Kemajuan langsung: salinan balasan Claude yang sedang mengalir di sesi tersembunyi + fase + lama. Hanya mengubah teks satu gelembung.
   const FASE = { 'tunggu-composer': 'membuka chat', siap: 'siap', loginHelp: 'menyambung', unggah: 'mengunggah lampiran', kirim: 'mengirim prompt', kerja: 'Claude menulis', unduh: 'mengunduh zip', data: 'mengambil data chat' };
+  // Status unggah. Persen = PERKIRAAN dari kecepatan unggahan sebelumnya (claude.ai tidak memberi persen asli), ditahan di 95%.
+  const RATE_KEY = 'claudex.upRate';   // byte per detik
+  const upRate = () => { try { return Number(localStorage.getItem(RATE_KEY)) || 0; } catch (_) { return 0; } };
+  let upSeen = null;   // unggahan yang sedang diamati: { byte, detik }
+  function upInfo(r) {
+    if (r.upOn && r.upByte > 0) {
+      upSeen = { byte: r.upByte, detik: r.upDetik };
+      const rate = upRate();
+      const pct = rate ? Math.min(95, Math.floor((r.upDetik * rate * 100) / r.upByte)) : null;
+      const est = rate ? ` · ±${pct}% dari perkiraan ${RC.fmtDur((r.upByte / rate) * 1000)}` : ' · belum ada data kecepatan';
+      return { pct, text: `Mengunggah ${(r.upByte / 1048576).toFixed(1)} MB · ${RC.fmtDur(r.upDetik * 1000)}${est}` };
+    }
+    // Unggahan tuntas (fase kerja): catat kecepatannya untuk perkiraan berikutnya
+    if (upSeen && String(r.fase || '').startsWith('kerja')) {
+      if (r.upDetik >= 5) { try { localStorage.setItem(RATE_KEY, String(Math.round(upSeen.byte / r.upDetik))); } catch (_) {} }
+      upSeen = null;
+    }
+    return null;
+  }
+
   async function liveUpdate() {
     if (liveBusy || !waitEl || !running() || !shown(page) || (job && (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'))) return;
     const G = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
@@ -166,13 +215,18 @@
       const f = String(r.fase || '').split(':')[0];
       const head = `Bekerja${job && job.lastAccount ? ' di ' + shortName(job.lastAccount) : ''} · ${FASE[f] || f || 'memulai'} · ${RC.fmtDur((r.detik || 0) * 1000)}`;
       const body = String(r.partial || '');
-      const sig = head + '|' + body.length;
+      const up = upInfo(r);
+      const sig = head + '|' + body.length + '|' + (up ? up.text : '');
       if (sig === liveSig) return;
       liveSig = sig;
       // Ujung balasan saja (maks 1500 karakter) supaya gelembung tetap ringan
       const tail = body.length > 1500 ? '…' + body.slice(-1500) : body;
       waitEl.textContent = head + (tail ? '\n\n' + tail : '');
       waitEl.classList.toggle('live', !!tail);
+      if (up) {
+        const fill = el('i', up.pct == null ? { class: 'indet' } : { style: `width:${up.pct}%` });
+        waitEl.append(el('div', { class: 'upbox' }, el('div', { text: up.text }), el('div', { class: 'rbar upbar' }, fill)));
+      }
       const stick = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 160;
       if (stick) msgsEl.scrollTop = msgsEl.scrollHeight;
     } catch (_) { /* abaikan */ } finally { liveBusy = false; }
@@ -203,6 +257,7 @@
   const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 
   let splitB = null;
+  let revB = null;   // tombol ✎ Revisi (panel samping, di antara Output file dan List akun)
   function renderHead() {
     if (!titleEl) return;
     syncJob();
@@ -215,9 +270,12 @@
     actBtn.classList.toggle('stop', run);
     moreBtn.disabled = !has;
     if (splitB) { const ok = !!(job && job.plan && job.status === 'failed' && !run); splitB.disabled = !ok; splitB.classList.toggle('on', ok); }
-    const locked = !!(job && job.plan);
+    // Revisi: hanya proyek SELESAI jenis Claudex S / Doc / vid, dan hanya saat tidak berjalan
+    if (revB) { const ok = !!(job && job.plan && job.status === 'done' && !run && RC.canRevise(job.type)); revB.disabled = !ok; revB.classList.toggle('on', ok); revB.hidden = !(job && RC.canRevise(job.type)); }
+    const assets = assetMode();
+    const locked = !!(job && job.plan) && !assets;
     inputEl.disabled = locked;
-    inputEl.placeholder = locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : job && RC.isBaseType(job.type) ? 'kolom chat (permintaan)' : 'kolom chat (brief proyek)';
+    inputEl.placeholder = assets ? 'catatan untuk aset (opsional), lalu ➤ untuk kirim' : locked ? 'rencana sudah dibuat' : job && job.type === 'doc' ? 'catatan tambahan (opsional)' : job && job.type === 'shiro' ? 'kolom chat (deskripsi video)' : job && RC.isBaseType(job.type) ? 'kolom chat (permintaan)' : 'kolom chat (brief proyek)';
     sendBtn.disabled = locked;
     // Jenis Doc memakai template, jadi kolom ketik dan tombol kirim (➤) disembunyikan
     { const hide = !!(job && job.type === 'doc'); if (cbarEl && (cbarEl.style.display === 'none') !== hide) cbarEl.style.display = hide ? 'none' : ''; }
@@ -235,6 +293,36 @@
     setTimeout(refreshAll, 400);
   }
 
+  // Revisi: kotak isian permintaan revisi. Kirim = tambah satu tahap revisi di ujung rencana, lalu proyek berjalan lagi dari zip hasil akhir.
+  function onRevise() {
+    const r = R();
+    if (!r || !job || !curName) { toast('Pilih proyek dulu.'); return; }
+    if (!RC.canRevise(job.type)) { toast('Revisi hanya ada di Claudex S, Claudex Doc, dan Claudex vid.', 5000); return; }
+    if (job.status !== 'done') { toast('Revisi bisa diminta setelah proyek selesai.', 5000); return; }
+    const name = curName;
+    const ta = el('textarea', { class: 'cinput revta', rows: '6', maxlength: String(RC.REVISION_MAX), placeholder: job.type === 'doc' ? 'Tulis revisinya, mis. ganti judul BAB II, tambah 2 referensi, ubah margin kiri jadi 4 cm' : job.type === 'shiro' ? 'Tulis revisinya, mis. ubah narasi scene 3, kamera lebih dekat, tambah subtitle' : 'Tulis revisinya, mis. file mana yang diubah dan bagaimana', 'aria-label': 'Isi revisi' });
+    const cnt = el('div', { class: 'hint2', text: `0/${RC.REVISION_MAX}` });
+    ta.addEventListener('input', () => { cnt.textContent = `${ta.value.length}/${RC.REVISION_MAX}`; });
+    const go = el('button', { type: 'button', class: 'btn sm rb', text: '➤ Kirim revisi' });
+    // Claudex vid: form aset baru tampil kalau revisinya memang perlu upload ulang aset
+    const up = job.type === 'shiro' ? el('button', { type: 'button', class: 'btn-g rb', text: '⬆ Upload ulang aset', onclick: () => { const t = ta.value.trim(); m.remove(); assetFor = name; inputEl.value = t; refreshAll(true); } }) : null;
+    const m = r.modal(
+      el('b', { text: `Revisi: ${name}` }),
+      el('div', { class: 'hint2', text: 'Revisi dikerjakan dari hasil akhir yang sudah ada. Yang tidak kamu sebut tidak diubah.' }),
+      ta, cnt,
+      el('div', { class: 'rbtns' }, go, up, el('button', { type: 'button', class: 'btn-g rb', text: 'Batal', onclick: () => m.remove() })),
+    );
+    go.onclick = async () => {
+      const t = ta.value.trim();
+      if (t.length < 5) { toast('Tulis dulu apa yang mau direvisi.'); return; }
+      go.disabled = true;
+      m.remove();
+      try { await r.addRevision(name, t); } catch (e) { toast('Revisi gagal: ' + ((e && e.message) || e), 7000); }
+      setTimeout(refreshAll, 300);
+    };
+    setTimeout(() => { try { ta.focus(); } catch (_) {} }, 50);
+  }
+
   function onMore() {
     const r = R();
     if (!r) return;
@@ -245,6 +333,7 @@
       ),
       ...(curName ? [el('div', { class: 'rbtns' },
         el('button', { type: 'button', class: 'btn-g rb', text: '📄 Log', onclick: () => { m.remove(); r.showLog(curName); } }),
+        el('button', { type: 'button', class: 'btn-g rb', text: '📋 Salin log', onclick: () => { m.remove(); r.copyLogText(curName); } }),
         el('button', { type: 'button', class: 'btn-g rb', text: '🗑 Hapus', onclick: async () => { m.remove(); const n = curName; await r.deleteProject(n); const still = (r.getJobs() || []).some((j) => j.name === n); if (!still) closeChat(false); } }),
       )] : []),
       el('div', { class: 'rbtns' },
@@ -257,6 +346,13 @@
   // ---------- Kotak ketik: brief proyek ----------
   // Brief disimpan di In/brief.md. Teks berikutnya (sebelum rencana dibuat) ditambahkan di bawahnya.
   async function onSend() {
+    // Proyek vid selesai: ➤ = kirim aset dari form dan langsung jalankan proyek (isi kotak = catatan tambahan)
+    if (assetMode() && window.AssetForm) {
+      sendBtn.disabled = true;
+      try { if (await window.AssetForm.submit(curName, inputEl.value.trim())) { assetFor = ''; inputEl.value = ''; autosize(); } } finally { sendBtn.disabled = false; }
+      setTimeout(refreshAll, 400);
+      return;
+    }
     const t = inputEl.value.trim();
     if (!t) return;
     if (!rready()) { toast('Butuh APK versi terbaru (fitur estafet belum ada di APK ini).'); return; }
@@ -346,6 +442,8 @@
         if (fin) {
           kids.push(el('div', { class: 'cfnone', text: finLabel }), fileRow(fin, 'out'));
           kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '↓ Unduh', 'aria-label': 'Unduh hasil akhir ke penyimpanan perangkat', onclick: () => exportOne(fin.path) }));
+          // Claudex vid di Windows: ekstrak zip proyek ke folder Download\Claudex supaya render.bat bisa diklik dua kali
+          if (canExtract() && fin.path === lastZip) kids.push(el('button', { type: 'button', class: 'btn sm cfbig', text: '📂 Ekstrak', 'aria-label': 'Ekstrak zip proyek video ke folder Download', onclick: () => extractOne(fin.path) }));
         }
         if (rest.length) {
           if (fin) {
@@ -519,6 +617,49 @@
     } catch (e) { toast('Gagal menyimpan file: ' + ((e && e.message) || e), 8000); }
   }
 
+  // Tombol Ekstrak hanya ada di proyek Claudex vid yang selesai, dan hanya bila aplikasi (Windows) punya projExtract
+  function canExtract() {
+    const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
+    return !!(x && x.projExtract && x.openFolder && job && job.type === 'shiro' && job.status === 'done');
+  }
+
+  async function extractOne(path) {
+    const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
+    try {
+      if (!x || !x.projExtract) throw new Error('fitur ekstrak hanya ada di aplikasi Windows');
+      toast('Mengekstrak ' + path + ' ...', 3000);
+      const res = await x.projExtract({ path: jp('Out/' + path), folder: curName, assets: ((job && job.assets) || []).map((p) => jp(p)) });
+      showExtracted(res || {});
+    } catch (e) { toast('Gagal mengekstrak: ' + ((e && e.message) || e), 8000); }
+  }
+
+  // Kotak setelah ekstrak: lokasi, ada/tidaknya render.bat, tombol Buka folder
+  function showExtracted(res) {
+    const r = R();
+    const x = (typeof P !== 'undefined' && P.GeckoBrowser) || null;
+    if (!r || !x) return;
+    const kb = res.size ? (res.size >= 1048576 ? (res.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(res.size / 1024)) + ' KB') : '';
+    const act = (fn, label) => async () => { try { await fn(); } catch (e) { toast(label + ': ' + ((e && e.message) || e), 6000); } };
+    const isWin = !!(window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'electron');
+    const m = r.modal(
+      el('b', { text: isWin ? '✓ Proyek diekstrak' : '✓ Zip siap render tersimpan' }),
+      el('div', { class: 'cfnone', text: `${res.where || ''}${res.files ? ` · ${res.files} file` : ''}${kb ? ' · ' + kb : ''}` }),
+      el('div', { class: 'cfnone', text: !isWin
+        ? 'Pindahkan zip ini ke PC, ekstrak, lalu ' + (res.render ? 'klik dua kali render.bat.' : 'jalankan: npm install, npm run prep, npm run render.') + ' Pastikan narration.mp3 dan narration.srt ada di folder public.'
+        : res.render
+        ? 'Klik dua kali render.bat di folder itu. Sebelumnya taruh narration.mp3 dan narration.srt di folder public (dan model/animasi yang diminta KEBUTUHAN_ASET).'
+        : 'render.bat tidak ada di zip ini (dibuat skill shirovideo v2.5 ke atas). Jalankan manual: npm install, npm run prep, npm run render.' }),
+      res.assets ? el('div', { class: 'cfnone', text: `${res.assets} file aset asli sudah dipasang ke folder public.` }) : el('div'),
+      res.assetsMissed && res.assetsMissed.length ? el('div', { class: 'cfnone', text: `Tidak terpasang, salin manual: ${res.assetsMissed.join(', ')}` }) : el('div'),
+      res.skipped ? el('div', { class: 'cfnone', text: `${res.skipped} entri dilewati karena nama tidak aman.` }) : el('div'),
+      el('div', { class: 'rbtns' },
+        !isWin && res.uri && x.openExported ? el('button', { type: 'button', class: 'btn-g rb', text: 'Bagikan', onclick: act(() => x.openExported({ uri: res.uri, mime: 'application/zip', mode: 'send' }), 'Bagikan') }) : null,
+        el('button', { type: 'button', class: 'btn sm rb', text: 'Buka folder', onclick: act(() => x.openFolder({ where: res.where }), 'Buka folder') }),
+        el('button', { type: 'button', class: 'btn-g rb', text: 'Tutup', onclick: () => m.remove() }),
+      ),
+    );
+  }
+
   // Kotak setelah file tersimpan: lokasi + Buka / Bagikan / Folder Download
   function showSaved(res, path) {
     const r = R();
@@ -584,7 +725,7 @@
     const mark = `${curName}|${raw.length}|${job && job.status}|${job && job.error}`;
     if (!force && mark === logMark) return;
     logMark = mark;
-    const rows = raw.split('\n').filter(Boolean).slice(-40).map((l) => {
+    const rows = raw.split('\n').filter(Boolean).slice(-120).map((l) => {
       try {
         const o = JSON.parse(l);
         const { t: at, ev, ...rest } = o;
@@ -623,6 +764,8 @@
     if (listPage && listPage.classList.contains('show')) renderProjects();
   }
   window.addEventListener('relaychange', onJobsChange);
+  // Selama proyek berjalan, kejadian unggah ditulis langsung oleh aplikasi: segarkan log berkala
+  setInterval(() => { if (page && page.classList.contains('show') && running()) refreshLog(); }, 5000);
 
   // ---------- Daftar proyek ----------
   function projCard(j) {
@@ -637,7 +780,7 @@
     if (j.lastAccount) info.push(`Akun terakhir: ${shortName(j.lastAccount)}`);
     if (j.error && j.status !== 'done') info.push(j.error);
     const run = !!(R() && R().isRunning && R().isRunning(j.name));
-    return el('div', { class: `ritem pcard ${j.status === 'failed' ? 'bad' : ''}`, role: 'button', tabindex: '0', onclick: () => openChat(j.name) },
+    return el('div', { class: `ritem pcard ${j.status === 'failed' ? 'bad' : ''}`, 'data-name': j.name, role: 'button', tabindex: '0', onclick: () => openChat(j.name) },
       el('div', { class: 'rtop' }, el('b', { class: 'rname', text: j.name }), el('span', { class: 'rbadge', text: run ? 'Berjalan' : R().statusText(j) })),
       el('div', { class: 'rbar' }, el('i', { style: `width:${total ? Math.round((done / total) * 100) : 0}%` })),
       ...info.map((t) => el('div', { class: 'hint2', text: t })));
@@ -706,7 +849,7 @@
 
   function openChat(n) {
     if (!page) build();
-    curName = n; job = null; timeline = ''; logMark = ''; accSig = '';
+    curName = n; job = null; timeline = ''; logMark = ''; accSig = ''; assetFor = '';
     flushForm(); if (window.DocTpl) window.DocTpl.reset();
     renderHead();      // ringan: judul dan status saja, supaya animasi geser langsung mulai
     showPage(page);
@@ -838,6 +981,7 @@
       (cbarEl = el('div', { class: 'cbar' }, inputEl, sendBtn)));
 
     splitB = el('button', { type: 'button', class: 'tbtn chbtn splitbeat', text: '✂ Pecah tahap', 'aria-label': 'Pecah tahap yang gagal', disabled: true, onclick: async () => { if (!curName) { toast('Pilih proyek dulu.'); return; } try { await R().splitStage(curName); } catch (e) { toast('Pecah tahap gagal: ' + ((e && e.message) || e), 7000); } setTimeout(refreshAll, 300); } });
+    revB = el('button', { type: 'button', class: 'tbtn chbtn revbtn', text: '✎ Revisi', 'aria-label': 'Revisi hasil proyek yang sudah selesai', disabled: true, hidden: true, onclick: () => { closeSide(); onRevise(); } });
     const sideBd = el('div', { class: 'cdbd', onclick: closeSide });
     const side = el('aside', { class: 'cside', 'aria-label': 'Panel' },
       el('div', { class: 'cdhead' }, el('b', { text: 'File dan akun' }), el('button', { type: 'button', class: 'cfbtn', text: '✕', 'aria-label': 'Tutup panel', onclick: closeSide })),
@@ -846,6 +990,7 @@
         el('div', { class: 'cptitle' }, el('span', { text: 'Input file' }), el('button', { type: 'button', class: 'cfbtn add', text: '＋', 'aria-label': 'Tambah file input', onclick: () => { if (!curName) toast('Buat atau pilih proyek dulu.'); else fileIn.click(); } })),
         inEl),
       el('div', { class: 'cpanel' }, el('div', { class: 'cptitle' }, el('span', { text: 'Output file' })), outEl),
+      revB,
       el('div', { class: 'cpanel' }, el('div', { class: 'cptitle' }, el('span', { text: 'List akun' })), accEl),
       fileIn);
 
@@ -872,6 +1017,80 @@
     document.body.append(listPage);
   }
 
+  // ---------- Seret-lepas file dari Explorer ----------
+  // Di halaman proyek: file masuk ke Input file proyek itu. Di daftar proyek: lepas di kartu proyek. Aturan jenis, ukuran,
+  // dan jumlah sama dengan tombol ＋ (addInput). Tanpa preventDefault, Chromium akan membuka file menggantikan halaman aplikasi.
+  let dropEl = null, dropText = null, dropT = 0, dropCard = null;
+
+  const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+
+  // { name, card, hint }: name = proyek tujuan ('' = tidak bisa dilepas di sini, hint menjelaskan kenapa)
+  function dropTarget(e) {
+    if (document.querySelector('#auth, #modal, .rmodal, .cmodal, .ansmodal')) return { name: '', hint: 'Tutup jendela ini dulu' };
+    if (shown(page) && curName) return { name: curName, hint: `Lepas untuk menambahkan ke ${curName}` };
+    if (shown(listPage)) {
+      const card = e.target && e.target.closest ? e.target.closest('.pcard') : null;
+      if (card) return { name: card.dataset.name, card, hint: `Lepas untuk menambahkan ke ${card.dataset.name}` };
+      return { name: '', hint: 'Lepas di salah satu kartu proyek' };
+    }
+    return { name: '', hint: 'Buka proyek dulu, lalu seret file ke sana' };
+  }
+
+  function dropHide() {
+    clearTimeout(dropT);
+    if (dropEl) dropEl.classList.remove('show');
+    if (dropCard) dropCard.classList.remove('dropon');
+    dropCard = null;
+  }
+
+  function dropShow(t) {
+    if (!dropEl) {
+      dropText = el('b', {});
+      dropEl = el('div', { class: 'dropzone', 'aria-hidden': 'true' }, dropText);
+      document.body.append(dropEl);
+    }
+    dropText.textContent = t.hint;
+    dropEl.classList.toggle('no', !t.name);
+    dropEl.classList.add('show');
+    if (dropCard !== (t.card || null)) {
+      if (dropCard) dropCard.classList.remove('dropon');
+      dropCard = t.card || null;
+      if (dropCard) dropCard.classList.add('dropon');
+    }
+    clearTimeout(dropT);
+    dropT = setTimeout(dropHide, 200);   // dragover berulang selama file masih di atas jendela; berhenti = sudah keluar
+  }
+
+  function onDragOver(e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const t = dropTarget(e);
+    e.dataTransfer.dropEffect = t.name ? 'copy' : 'none';
+    dropShow(t);
+  }
+  document.addEventListener('dragenter', onDragOver);
+  document.addEventListener('dragover', onDragOver);
+  document.addEventListener('drop', async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const t = dropTarget(e);
+    dropHide();
+    if (!t.name) { toast(t.hint + '.'); return; }
+    // dataTransfer hanya terbaca selama event ini berjalan: kumpulkan dulu sebelum await apa pun
+    const items = Array.from(e.dataTransfer.items || []).filter((i) => i.kind === 'file');
+    const files = [];
+    let folders = 0;
+    for (const it of items) {
+      const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      if (entry && entry.isDirectory) { folders++; continue; }
+      const f = it.getAsFile();
+      if (f) files.push(f);
+    }
+    if (curName !== t.name || !shown(page)) openChat(t.name);
+    if (files.length) await addInput(files);
+    if (folders) toast('Folder tidak bisa ditambahkan. Jadikan zip dulu, lalu seret zipnya.', 6000);
+  });
+
   // ---------- Tombol ikon aplikasi (kanan bawah): tahan 0,5 detik untuk membuka dua pilihan ----------
   // 🔮 = halaman Claudex estafet, 💬 = Mode Jawab. Pilihan muncul bergantian dari tombol (gaya tombol Home / Refresh di dalam akun Claude).
   // Cara pakai: tahan 0,5 detik lalu geser jari ke ikon dan angkat jari, ATAU angkat jari dulu lalu ketuk ikonnya (menu menutup sendiri setelah 4,5 detik).
@@ -887,7 +1106,7 @@
     // dx, dy = arah ikon dari pusat tombol; delay = jeda munculnya (ms)
     const ACTS = [
       { key: 'estafet', icon: '🔮', label: 'Claudex estafet', dx: 0, dy: -1, delay: 0, run: () => openList() },
-      { key: 'jawab', icon: '💬', label: 'Mode Jawab', dx: -1, dy: 0, delay: 70, run: () => { if (window.AnswerMode && window.AnswerMode.open) window.AnswerMode.open(); else toast('Mode Jawab belum termuat. Pasang APK terbaru.'); } },
+      { key: 'jawab', icon: '💬', label: 'Mode Jawab', dx: -1, dy: 0, delay: 70, run: () => toast('⚠️ Fitur masih dalam tahap pengembangan.', 3500) },   // sementara: Mode Jawab (AnswerMode.open) dinonaktifkan
     ];
     const actEls = ACTS.map((a) => {
       const b = el('button', { type: 'button', class: 'pgact', 'aria-label': a.label, title: a.label, text: a.icon });
@@ -978,6 +1197,21 @@
       b.addEventListener('click', (e) => { stop(e); if (menuOpen) pick(b.dataset.act); });
       b.addEventListener('contextmenu', (e) => e.preventDefault());
     });
+    // Mouse (Windows): arahkan kursor ke tombol, menu langsung terbuka tanpa klik-tahan. Menutup sendiri sesaat setelah kursor pergi.
+    // Hanya untuk pointerType "mouse": sentuhan di HP tetap tahan 0,5 detik seperti biasa.
+    let hoverT = 0;
+    const isMouse = (e) => e.pointerType !== 'touch' && e.pointerType !== 'pen';
+    const hoverKeep = () => clearTimeout(hoverT);
+    // Kursor meninggalkan tombol navigasi (dan ikon pilihan): ikon langsung menciut masuk lagi (jeda 120 ms hanya untuk menyeberangi celah ke ikon).
+    // Muncul lagi hanya saat kursor diarahkan ke tombol navigasi.
+    const hoverLeave = () => { clearTimeout(hoverT); hoverT = setTimeout(() => { if (menuOpen && !d) closeMenu(); }, 120); };
+    h.addEventListener('pointerenter', (e) => { if (!isMouse(e)) return; hoverKeep(); if (!menuOpen && !d && !topPage()) openMenu(); });
+    h.addEventListener('pointerleave', (e) => { if (isMouse(e)) hoverLeave(); });
+    h.addEventListener('pointermove', (e) => { if (isMouse(e) && menuOpen && !d) { hoverKeep(); armIdle(); } });
+    actEls.forEach((b) => {
+      b.addEventListener('pointerenter', (e) => { if (isMouse(e)) { hoverKeep(); armIdle(); hot(b.dataset.act); } });
+      b.addEventListener('pointerleave', (e) => { if (isMouse(e)) { hot(''); hoverLeave(); } });
+    });
     // Ketuk di luar ikon saat menu terbuka: menu menutup
     shield.addEventListener('click', (e) => { stop(e); closeMenu(); });
     shield.addEventListener('pointerdown', (e) => { stop(e); if (menuOpen) closeMenu(); });
@@ -987,6 +1221,5 @@
       .observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true });
   }
   buildHandle();
-
   window.ChatPage = { open: openList, close: closeList };
 })();

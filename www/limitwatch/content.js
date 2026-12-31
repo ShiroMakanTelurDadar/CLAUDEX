@@ -61,14 +61,17 @@
 
   // ---------- Elemen halaman ----------
   function composer() {
-    const sel = 'div.ProseMirror[contenteditable="true"], div[contenteditable="true"][role="textbox"], div[contenteditable="true"], textarea';
-    for (const e of document.querySelectorAll(sel)) {
-      if (!vis(e) || e.closest('[role="dialog"]')) continue;
-      return e;
+    // Urutan prioritas: ProseMirror, textbox, contenteditable lain, textarea. Dalam satu tingkat, yang di dalam form/fieldset dipilih dulu
+    // (setelah lampiran dipasang, ada elemen editable lain di halaman yang bukan kolom chat).
+    const sels = ['div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"][role="textbox"]', 'div[contenteditable="true"]', 'textarea'];
+    for (const sel of sels) {
+      const c = [...document.querySelectorAll(sel)].filter((e) => vis(e) && !e.closest('[role="dialog"]'));
+      if (c.length) return c.find((e) => e.closest('form, fieldset')) || c[0];
     }
     return null;
   }
-  const composerText = (c) => (c ? (c.value !== undefined ? c.value : c.innerText || c.textContent || '') : '').replace(/​/g, '').trim();
+  // textContent, bukan innerText: innerText bergantung pada layout dan terpotong di sesi tersembunyi (teks 27 ribu karakter terbaca ~5 ribu padahal sudah masuk semua)
+  const composerText = (c) => (c ? (c.value !== undefined ? c.value : c.textContent || c.innerText || '') : '').replace(/​/g, '').trim();
 
   function buttons() { return [...document.querySelectorAll('button, [role="button"]')].filter(vis); }
   // Tombol kirim: dikenali dari label atau data-testid. Tombol yang masih nonaktif (mis. lampiran belum selesai diunggah) tidak dihitung.
@@ -169,14 +172,130 @@
     }
   }
 
+  // Batas tunggu lampiran: 60 menit untuk SEMUA lampiran terpasang dan selesai diunggah (unggahan besar / jaringan lambat).
+  const ATTACH_WAIT_MS = 60 * 60 * 1000;   // batas satu tunggu lampiran (tombol kirim, kartu, progres unggah)
+  const ATTACH_TOTAL_MS = 60 * 60 * 1000;  // batas SEMUA pemasangan lampiran (semua gelombang). Hanya batas gagal: begitu siap langsung lanjut.
   async function waitFor(fn, ms, step = 200) {
     const end = Date.now() + ms;
+    let lastPing = 0;
     for (;;) {
       const v = fn();
       if (v) return v;
       if (Date.now() > end) return null;
+      // Tunggu panjang: kabari aplikasi tiap 30 detik, supaya tidak dianggap diam (why:silent setelah 4 menit tanpa kabar)
+      if (ms > 60000 && Date.now() - lastPing > 30000) { lastPing = Date.now(); send({ type: 'ping' }); }
       await sleep(step);
     }
+  }
+
+  // ---------- Status mengunggah ----------
+  // claude.ai menulis "Uploading..." di kartu lampiran dan "Uploading 8s" di bawah pesan yang sudah dikirim. Selama itu chat BELUM
+  // terbentuk di server: jangan dianggap gagal, dan aplikasi tidak menghitung waktunya ke batas sesi (pesan 'upload').
+  const UPLOAD_MAX_MS = 60 * 60 * 1000;
+  // Batas MACET (bukan batas total): unggahan kecil yang tidak selesai dalam beberapa menit dianggap tersangkut di server claude.ai.
+  // 4 menit + 90 detik per MB (tertinggi 25 menit). 3 png + 1 txt kecil = sekitar 5 menit, bukan 60 menit.
+  let UPLOAD_BYTES = 0;
+  const upStallMs = () => Math.min(25 * 60 * 1000, 4 * 60 * 1000 + 90 * 1000 * (UPLOAD_BYTES / 1048576));
+  const upStallTxt = () => Math.round(upStallMs() / 60000) + ' menit';
+  // Sinyal yang membuat halaman dianggap \"masih mengunggah\" (untuk log: apa persisnya yang menahan)
+  const upSignals = () => `teks=${uploadingText() || '-'} progressbar=${document.querySelectorAll('[role=\"progressbar\"]').length} loading=${document.querySelectorAll('[data-testid*=\"upload\" i][data-state=\"loading\"]').length}`;
+  const UPLOAD_TEXT_RE = /^(uploading|mengunggah|sedang mengunggah)( files?| attachments?| lampiran)?\s*(\.{2,}|…)?\s*(\d+\s*(h|j|m|s|d|mnt)\s*)*$/i;
+  const UPLOAD_SKIP = '[contenteditable="true"], textarea, [data-testid="user-message"], [class*="font-claude-message"], [class*="font-claude-response"]';
+  function uploadingText() {
+    for (const e of document.querySelectorAll('div, span, p')) {
+      if (e.childElementCount > 2) continue;
+      const t = (e.textContent || '').trim();
+      if (!t || t.length > 40 || !UPLOAD_TEXT_RE.test(t) || !vis(e) || e.closest(UPLOAD_SKIP)) continue;
+      return t;
+    }
+    return '';
+  }
+  const isUploading = () => uploadingText() || (document.querySelector('[data-testid*="upload" i][data-state="loading"]') ? 'loading' : '');
+  const attachIdle = () => !document.querySelector('[role="progressbar"], [data-testid*="upload" i][data-state="loading"]') && !uploadingText();
+  const logUp = (ev, data) => { send({ type: 'log', ev, data: data || {} }); };
+  let UP = null;   // sesi unggah yang sedang dihitung: { t0, stage, n, timer }
+  const upSecs = () => Math.round((Date.now() - UP.t0) / 1000);
+  function uploadBegin(stage) {
+    if (UP) return;
+    UP = { t0: Date.now(), stage, n: 0 };
+    upErrSeen = '';
+    send({ type: 'upload', on: true });
+    logUp('unggah-mulai', { tahap: stage });
+    UP.timer = setInterval(() => {
+      send({ type: 'upload', on: true });
+      if (++UP.n % 3 === 0) logUp('unggah-jalan', { tahap: UP.stage, detik: upSecs(), batasDetik: Math.round(upStallMs() / 1000), status: uploadingText() || 'memproses lampiran', sinyal: upSignals() });
+    }, 10000);
+  }
+  function uploadEnd(hasil) {
+    if (!UP) return;
+    clearInterval(UP.timer);
+    send({ type: 'upload', on: false });
+    logUp('unggah-selesai', { tahap: UP.stage, detik: upSecs(), hasil: hasil || 'selesai' });
+    UP = null;
+  }
+  async function waitUploadDone(stage) {
+    if (!isUploading()) return true;
+    uploadBegin(stage);
+    const end = Date.now() + upStallMs();
+    let quiet = 0;   // harus hilang dua kali berturut-turut: teksnya bisa berkedip saat halaman digambar ulang
+    while (quiet < 2 && Date.now() < end) {
+      await sleep(1000);
+      quiet = isUploading() ? 0 : quiet + 1;
+    }
+    uploadEnd(quiet >= 2 ? 'selesai' : 'macet lebih dari ' + upStallTxt());
+    return quiet >= 2;
+  }
+
+  // ---------- Pemberitahuan / popup di halaman chat ----------
+  // Semua banner, toast, dan dialog yang muncul dicatat ke log ('notif'). Yang ditutup otomatis HANYA popup informasi (tombol "Got it",
+  // "Not now", dan sejenisnya). Persetujuan, izin, hapus, dan upgrade tidak pernah diklik.
+  // Peringatan "Use caution before running this prompt" hanya dicatat: isi kolom chat ditulis aplikasi sendiri, jadi pengiriman diteruskan.
+  const NOTICE_SEL = '[role="alert"], [role="status"], [role="alertdialog"], [role="dialog"], [data-sonner-toast], [class*="toast" i]';
+  const CAUTION_RE = /^use caution before running this prompt/i;
+  const UPLOAD_ERR_RE = /upload(ing)? (has )?failed|failed to upload|could ?n[o'’]t upload|unable to upload|too many files|maximum (number of )?(files|attachments)|at most \d+ attachments|upload of .{1,120} (timed out|was interrupted)|files? can[’'`]?t be sent|gagal (meng)?unggah/i;
+  let upErrSeen = '';   // galat unggah terakhir: popup-nya langsung ditutup scanNotices, jadi teksnya disimpan
+  const DISMISS_RE = /^(got it|close|dismiss|not now|maybe later|no thanks|mengerti|tutup|nanti saja|lain kali)$/i;
+  const KEEP_RE = /delete|hapus|terms|privacy|consent|permission|allow|izin|ketentuan|privasi|setuju/i;
+  const seenNotice = new Set();
+  function notices() {
+    const out = [...document.querySelectorAll(NOTICE_SEL)];
+    for (const e of document.querySelectorAll('div, p, span')) if (e.childElementCount <= 2 && CAUTION_RE.test((e.textContent || '').trim())) out.push(e);
+    return out.filter((e) => vis(e) && !e.closest(UPLOAD_SKIP));
+  }
+  const uploadError = () => notices().map(txt).find((t) => t.length < 300 && UPLOAD_ERR_RE.test(t)) || '';
+  function scanNotices() {
+    for (const e of notices()) {
+      const t = txt(e).slice(0, 200);
+      if (!t || UPLOAD_TEXT_RE.test(t)) continue;
+      const dialog = /dialog$/.test(e.getAttribute('role') || '');
+      if (UPLOAD_ERR_RE.test(t)) upErrSeen = t;
+      if (!seenNotice.has(t)) { seenNotice.add(t); logUp('notif', { jenis: CAUTION_RE.test(t) ? 'peringatan-prompt' : dialog ? 'dialog' : 'pesan', teks: t }); }
+      if (!dialog || KEEP_RE.test(txt(e))) continue;
+      const b = [...e.querySelectorAll('button')].find((x) => vis(x) && DISMISS_RE.test(labelOf(x)));
+      if (b) { click(b); logUp('notif-ditutup', { teks: t.slice(0, 80), tombol: labelOf(b) }); }
+    }
+  }
+  // claude.ai menyimpan draf: lampiran dari percobaan yang gagal muncul lagi di chat baru dan menumpuk. Buang dulu sebelum memasang.
+  // Tombol hapus pada kartu lampiran di kotak kolom chat (satu tombol = satu kartu)
+  function draftButtons() {
+    let box = composer();
+    for (let up = 0; box && up < 6; up++) {
+      box = box.parentElement;
+      if (!box || box === document.body || box.tagName === 'MAIN') break;
+      const b = [...box.querySelectorAll('button')].filter((x) => /^(remove|hapus)\b/i.test(x.getAttribute('aria-label') || ''));
+      if (b.length) return b;
+    }
+    return [];
+  }
+  async function clearDraftFiles() {
+    let n = 0;
+    for (let i = 0; i < 25; i++) {
+      const b = draftButtons()[0];
+      if (!b) break;
+      click(b); n++;
+      await sleep(250);
+    }
+    if (n) logUp('draf-dibersihkan', { lampiran: n });
   }
 
   // Isi kolom chat lalu kirim. Hasil: kode kegagalan ('' = terkirim).
@@ -188,12 +307,85 @@
     if (!c) return 'no-composer';
     phase('kirim:ketik');
     c.focus();
-    setValue(c, text);
-    await sleep(200);
-    if (!composerText(composer()).includes(text.trim().slice(0, 20))) {
-      setValue(c, text);   // coba sekali lagi
-      await sleep(400);
-      if (!composerText(composer()).includes(text.trim().slice(0, 20))) return 'text-not-inserted';
+    // Bandingkan tanpa beda spasi/newline: innerText ProseMirror menggandakan baris (<p>), jadi "a\nb" menjadi "a\n\nb".
+    // Teks panjang dengan lampiran butuh waktu diproses editor: tunggu sampai 12 detik, bukan 0,2 detik.
+    const norm = (t) => String(t || '').replace(/\s+/g, '');
+    const probe = norm(text).slice(0, 20);
+    const probeEnd = norm(text).slice(-20);
+    const inserted = () => { const v = norm(composerText(composer())); return v.includes(probe) && v.includes(probeEnd); };
+    const pasteText = (el, value) => {   // cara cadangan: tempel lewat event paste (jalur yang dipakai ProseMirror untuk teks besar)
+      el.focus();
+      try { const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); } catch (_) {}   // ganti isi lama, jangan menambah
+      const dt = new DataTransfer();
+      dt.setData('text/plain', value);
+      let ev;
+      try { ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }); } catch (_) { ev = new Event('paste', { bubbles: true, cancelable: true }); }
+      try { if (!ev.clipboardData) Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (_) {}
+      el.dispatchEvent(ev);
+    };
+    // Teks besar sekali masuk hanya terisi sebagian (log: 6019/27658), jadi diisi per potongan di akhir isi kolom.
+    // Tiap potongan dicek tumbuh dulu sebelum lanjut; potongan yang macet diulang sekali.
+    const lenNow = () => norm(composerText(composer())).length;
+    const total = norm(text).length;
+    const chunks = [];
+    for (let i = 0; i < text.length;) {
+      let j = Math.min(i + 2500, text.length);
+      if (j < text.length) { const nl = text.lastIndexOf('\n', j); if (nl > i + 500) j = nl + 1; }
+      chunks.push(text.slice(i, j));
+      i = j;
+    }
+    const putChunk = (el, part, first) => {
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') { setValue(el, first ? part : el.value + part); return; }
+      el.focus();
+      try {
+        const sel = window.getSelection();
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        if (!first) r.collapse(false);   // akhir isi: potongan ditambahkan, bukan menimpa
+        sel.removeAllRanges();
+        sel.addRange(r);
+        if (!document.execCommand('insertText', false, part)) throw new Error('execCommand');
+      } catch (_) { pasteText(el, first ? part : composerText(el) + part); }
+    };
+    let ok = false;
+    if (chunks.length === 1) {
+      setValue(c, text);
+      ok = !!(await waitFor(inserted, 4000, 200));
+    } else {
+      let good = true;
+      for (let k = 0; k < chunks.length && good; k++) {
+        const before = lenNow();
+        const want = norm(chunks[k]).length;
+        for (let tr = 0; tr < 2; tr++) {
+          putChunk(composer() || c, chunks[k], k === 0);
+          if (await waitFor(() => lenNow() >= (k === 0 ? 0 : before) + want * 0.98, 6000, 100)) break;
+          if (tr === 1) good = false;
+        }
+        await sleep(30);
+      }
+      ok = good && !!(await waitFor(() => lenNow() >= total * 0.98 && inserted(), 5000, 200));
+    }
+    if (!ok && text.length > 3000) {
+      // Log: editor berhenti menerima teks di ~5-6 ribu karakter walau lampiran sudah beres dan waktu cukup. Jalur cadangan: teks panjang
+      // dipasang sebagai lampiran instruksi.txt (seperti yang dilakukan claude.ai sendiri untuk tempelan panjang), pesannya cuma baris pertama + rujukan.
+      phase('kirim:teks-jadi-lampiran');
+      const cc = composer() || c;
+      if (cc.tagName === 'TEXTAREA' || cc.tagName === 'INPUT') setValue(cc, '');
+      else {
+        cc.focus();
+        try { const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(cc); sel.removeAllRanges(); sel.addRange(r); document.execCommand('delete'); } catch (_) {}
+      }
+      const aerr = await attachFiles([new File([text], 'instruksi.txt', { type: 'text/plain' })]);
+      if (aerr) { lastSendDiag = 'instruksi.txt=' + aerr; return 'text-not-inserted'; }
+      hasAttach = true;
+      const first = text.trim().split('\n')[0].slice(0, 300);
+      const short = `${first}\n\n(Instruksi lengkap ada di lampiran instruksi.txt. Baca seluruh isinya, lalu kerjakan persis seperti tertulis di sana.)`;
+      setValue(composer() || c, short);
+      ok = !!(await waitFor(() => norm(composerText(composer())).includes(norm(short).slice(0, 20)), 5000, 200));
+    }
+    if (!ok) {
+      lastSendDiag = `isi=${norm(composerText(composer())).length}/${norm(text).length} editable=${document.querySelectorAll('[contenteditable="true"]').length}`;
+      return 'text-not-inserted';
     }
     const pressEnter = () => {
       const t = composer() || c;
@@ -203,23 +395,33 @@
       }
     };
     const submitted = () => !!stopBtn() || (composer() ? !composerText(composer()) : hasMessages());   // kolom chat hilang sesaat tanpa pesan = belum terkirim
+    // Chat baru: URL pindah ke /chat/... = pesan sudah terkirim, walau halaman chat belum selesai digambar
+    const startNew = location.pathname === '/new';
+    const sudah = () => submitted() || (startNew && /^\/chat\//.test(location.pathname));
+    const BTN_WAIT_MS = 5 * 60 * 1000;   // di bawah batas sesi aplikasi, supaya diagnosa tombol sempat dilaporkan
     // Sampai 3 putaran: tunggu tombol kirim menyala, tekan, tunggu pesan terkirim. Putaran berikutnya mencoba Enter juga.
     for (let attempt = 0; attempt < 3; attempt++) {
       phase('kirim:tunggu-tombol' + (attempt ? '#' + (attempt + 1) : ''));
       const t0 = Date.now();
       // Dengan lampiran, tombol yang ada tapi nonaktif ditunggu sampai 60 detik. Kalau tombol kirim tidak ada sama sekali (tampilan berubah), jangan menunggu lama.
       // Dengan lampiran, tombol kirim bisa hilang / nonaktif beberapa detik selama lampiran diproses: jangan menganggap "tidak ada" sebelum 45 detik
-      let b = await waitFor(() => sendBtn() || (!sendBtnAny() && Date.now() - t0 > (hasAttach ? 45000 : 6000) ? 'none' : null), attempt === 0 ? (hasAttach ? 60000 : 4000) : (hasAttach ? 45000 : 10000), 200);
+      let b = await waitFor(() => (attempt && sudah() ? 'sent' : null) || sendBtn() || (!sendBtnAny() && Date.now() - t0 > (hasAttach ? ATTACH_WAIT_MS : 6000) ? 'none' : null), attempt === 0 ? (hasAttach ? BTN_WAIT_MS : 4000) : (hasAttach ? BTN_WAIT_MS : 10000), 200);
+      if (b === 'sent') return '';   // terkirim terlambat (koneksi lambat): jangan menunggu tombol lagi
       if (b === 'none') b = null;
+      // Tombol kirim bisa sudah menyala walau lampiran masih "Uploading...": tunggu unggahan tuntas dulu
+      if (hasAttach && !(await waitUploadDone('sebelum-kirim'))) return 'upload-too-slow';
+      if (attempt && sudah()) return '';   // bisa terkirim selama menunggu unggahan: jangan kirim dua kali
+      b = sendBtn() || b;
       phase('kirim:klik' + (attempt ? '#' + (attempt + 1) : ''));
       if (b) click(b); else pressEnter();
       phase('kirim:tunggu-terkirim');
-      if (await waitFor(submitted, 4500, 150)) return '';
+      if (await waitFor(sudah, 4500, 150)) return '';
       if (b) {   // tombol sudah ditekan tapi belum terkirim: coba Enter
         pressEnter();
-        if (await waitFor(submitted, 3000, 150)) return '';
+        if (await waitFor(sudah, 3000, 150)) return '';
       }
     }
+    if (sudah()) return '';
     const any = sendBtnAny();
     lastSendDiag = `kirimBtn=${any ? (isOff(any) ? 'nonaktif' : 'aktif') : 'tidak-ada'} lampiran=${hasAttach ? 1 : 0} tombol=[${buttons().map(labelOf).filter(Boolean).slice(-8).map((x) => x.slice(0, 20)).join('|')}]`;
     return 'not-submitted';
@@ -578,16 +780,44 @@
   async function attachUploads(list, kind = 'getUpload') {
     const files = await readUploadFiles(list, kind);
     if (typeof files === 'string') return files;
+    if (await waitFor(composer, 60000, 300)) await clearDraftFiles();   // draf yang terlambat muncul ditangkap hitungan kartu di bawah
+    // Jumlah kartu tidak boleh melebihi jumlah file. Dobel: buang semua, pasang ulang sekali. Gagal: jangan tinggalkan draf.
+    for (let tr = 0; tr < 2; tr++) {
+      const err = await attachFiles(files);
+      const cards = draftButtons().length;
+      if (!err && cards <= files.length) return '';
+      if (!err) logUp('lampiran-dobel', { kartu: cards, file: files.length });
+      await clearDraftFiles();
+      if (err) return err;
+    }
+    return 'upload-duplicate';
+  }
+  // Pasang objek File ke chat (bergelombang). Dipakai attachUploads dan cadangan "teks panjang jadi lampiran" di typeAndSend.
+  async function attachFiles(files) {
     // Halaman chat harus sudah siap (kolom chat ada) sebelum mencari input file; kalau terlalu cepat, input belum dibuat
     phase('unggah:tunggu-halaman');
-    if (!(await waitFor(composer, 40000, 300))) { attachDiag = 'composer-tidak-ada'; return 'no-file-input'; }
+    UPLOAD_BYTES = files.reduce((n, f) => n + (f.size || 0), 0);
+    const attachEnd = Date.now() + ATTACH_TOTAL_MS;
+    const attLeft = (cap) => Math.max(5000, Math.min(cap, attachEnd - Date.now()));   // sisa jatah total; waitFor tetap kembali begitu kondisi terpenuhi
+    if (!(await waitFor(composer, attLeft(5 * 60 * 1000), 300))) { attachDiag = 'composer-tidak-ada'; return 'no-file-input'; }
     if (performance.now() < 8000) await sleep(800);   // halaman baru dimuat: beri jeda; chat yang sudah terbuka tidak perlu
+    // Antrean lampiran: audio (mp3/wav) paling akhir, lalu 2 file per gelombang. Tiap gelombang ditunggu sampai kartunya tampil dan
+    // selesai diunggah sebelum gelombang berikutnya, supaya halaman tidak menerima 6 unggahan sekaligus.
+    const AUDIO_RE = /\.(mp3|wav|m4a|ogg)$/i;
+    const ordered = [...files.filter((f) => !AUDIO_RE.test(f.name)), ...files.filter((f) => AUDIO_RE.test(f.name))];
+    const WAVE = 2;
+    let hasImgAll = false;
+    for (let bi = 0; bi < ordered.length; bi += WAVE) {
+      const batch = ordered.slice(bi, bi + WAVE);
+      if (batch.some((f) => /^image\//.test(f.type))) hasImgAll = true;
+      const err = await (async () => {
     phase('unggah:pasang');
+    for (const f of batch) logUp('unggah-file', { file: f.name, mb: Math.round(f.size / 104857.6) / 10 });
     const dt = new DataTransfer();
-    for (const f of files) dt.items.add(f);
+    for (const f of batch) dt.items.add(f);
     // Semua file harus tampil sebagai kartu lampiran (awalan nama, karena nama panjang bisa dipotong di tampilan)
-    const hasImg = files.some((f) => /^image\//.test(f.type));
-    const keys = files.filter((f) => !/^image\//.test(f.type)).map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
+    const hasImg = batch.some((f) => /^image\//.test(f.type));
+    const keys = batch.filter((f) => !/^image\//.test(f.type)).map((f) => f.name.replace(/\.[^.]+$/, '').toLowerCase().slice(0, 12));
     const seen = () => { const t = (document.body.innerText || '').toLowerCase(); return keys.every((k) => t.includes(k)); };
     const fileInput = () => document.querySelector('input[type="file"]');   // input file sering tersembunyi: tidak perlu terlihat
     const attachBtn = () => [...document.querySelectorAll('button')].find((b) => vis(b) && /attach|add files|upload|lampir|unggah|tambah|add content|plus/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || '')));
@@ -624,14 +854,23 @@
         if (ab && !seen()) { try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (_) {} }   // tutup menu lampiran kalau terbuka
       }
       if (viaInput()) used = 'input'; else { dropOnto(); used = 'drop'; }
-      shown = !!(await waitFor(seen, 15000, 300));
-      if (!shown && used === 'input') { dropOnto(); shown = !!(await waitFor(seen, 10000, 300)); }
+      // Tunggu LAMA sampai kartu tampil: unggahan lambat bukan gagal. Jangan menjatuhkan file lagi selama menunggu (menggandakan lampiran).
+      shown = !!(await waitFor(seen, attLeft(Math.min(ATTACH_WAIT_MS, upStallMs())), 500));
+      if (!shown && used === 'input') { dropOnto(); shown = !!(await waitFor(seen, attLeft(120000), 500)); }
       attachDiag = `putaran=${round + 1} cara=${used} input=${document.querySelectorAll('input[type="file"]').length} tombol=${attachBtn() ? 1 : 0}`;
     }
     if (!shown) return fileInput() ? 'upload-not-shown' : 'no-file-input';
+    phase('unggah:gelombang-' + (Math.floor(bi / WAVE) + 1));
+    if ((await waitFor(() => (uploadError() ? 'galat' : attachIdle()), attLeft(Math.min(ATTACH_WAIT_MS, upStallMs())), 500)) !== true) { logUp('unggah-macet', { tahap: 'gelombang-' + (Math.floor(bi / WAVE) + 1), batas: upStallTxt(), sinyal: upSignals(), galat: uploadError() }); return 'upload-stalled'; }   // gelombang ini selesai diunggah dulu; macet = gagal, aplikasi coba ulang di chat baru
+    await sleep(hasImg ? 700 : 400);
+      return '';
+      })();
+      if (err) return err;
+    }
+    const hasImg = hasImgAll;
     // Kartu lampiran tampil: beri waktu selesai mengunggah
     phase('unggah:tunggu-kartu');
-    await waitFor(() => !document.querySelector('[role="progressbar"], [data-testid*="upload" i][data-state="loading"]'), 60000, 500);
+    if ((await waitFor(() => (uploadError() ? 'galat' : attachIdle()), attLeft(Math.min(ATTACH_WAIT_MS, upStallMs())), 500)) !== true) { logUp('unggah-macet', { tahap: 'akhir', batas: upStallTxt(), sinyal: upSignals(), galat: uploadError() }); return 'upload-stalled'; }
     await sleep(hasImg ? 700 : 300);   // gambar tampil sebagai thumbnail tanpa teks nama; tombol kirim yang menunggu lampiran selesai diurus typeAndSend
     return '';
   }
@@ -684,9 +923,10 @@
     }
     note('json=' + raw.length);
     const SHIRO_TXT = /(LANJUT_DI_AKUN_LAIN_|KEBUTUHAN_ASET_)[^/]*\.txt$/i;
+    const SHIRO_MEDIA = /\/ILUSTRASI_[^/]*\.(mp4|png|jpe?g|webp)$/i;   // contoh ilustrasi untuk disetujui pemilik
     const addPath = (p) => {
       p = String(p).replace(/\\\//g, '/').replace(/[\\"'\s,;)]+$/, '');
-      const okp = shiro ? (/^\/mnt\/user-data\/outputs\//.test(p) && (/\.zip$/i.test(p) || SHIRO_TXT.test(p))) : /\.zip$/i.test(p);   // shiro: hanya folder outputs (bukan uploads: lampiran kita sendiri)
+      const okp = shiro ? (/^\/mnt\/user-data\/outputs\//.test(p) && (/\.zip$/i.test(p) || SHIRO_TXT.test(p) || SHIRO_MEDIA.test(p))) : /\.zip$/i.test(p);   // shiro: hanya folder outputs (bukan uploads: lampiran kita sendiri)
       if (okp && !paths.includes(p)) paths.push(p);
     };
     for (const mm of raw.matchAll(/\/mnt\/user-data\/outputs\/[^"\\\s,;)]+/g)) addPath(mm[0]);
@@ -774,6 +1014,18 @@
           }
         }
       }
+      // Contoh ilustrasi: SEMUA file diambil (bukan hanya satu yang terbaru per jenis)
+      const doneMedia = new Set();
+      for (const p of paths.filter((x) => SHIRO_MEDIA.test(x))) {
+        const e = encodeURIComponent(p);
+        const nm = p.split('/').pop();
+        for (const org of orgs) {
+          if (doneMedia.has(nm)) break;
+          for (const u of [`/api/organizations/${org}/conversations/${conv}/wiggle/download-file?path=${e}`, `/api/organizations/${org}/chat_conversations/${conv}/wiggle/download-file?path=${e}`]) {
+            try { if (await fetchSendShiro(u, nm, false)) { doneMedia.add(nm); got++; break; } } catch (e3) { note(nm + ':err ' + errMsg(e3)); }
+          }
+        }
+      }
       return { got, cards: notes.join(' | ') };
     }
     for (const it of urls) {
@@ -811,18 +1063,40 @@
     let dirty = true;
     const mo = new MutationObserver(() => { dirty = true; });
     mo.observe(document.body, { childList: true, subtree: true, characterData: true });
-    const started = Date.now();
+    let started = Date.now();
+    let chatLogged = false;
     let lastSent = '';
     let lastSentAt = 0;
     let idleSince = 0;
     let lastPing = 0;
-    let lastChange = Date.now();   // terakhir ada perubahan di halaman (teks mengalir, status alat berubah)
+    let lastChange = Date.now();   // terakhir teks halaman benar-benar berubah (bukan sekadar mutasi DOM: pencacah waktu / animasi membuatnya selalu "berubah")
+    let lastLen = -1;
+    let lastLenAt = 0;
+    let everMd = false;
     const push = (md) => { lastSent = md; lastSentAt = Date.now(); return send({ type: 'workPartial', text: md }); };
     try {
       for (;;) {
         await sleep(600);
+        // Pesan terkirim tetapi lampiran masih diunggah ("Uploading 8s"): semua hitungan diam / gagal ditunda
+        if (isUploading() && !limitText() && !isLoggedOut()) {
+          uploadBegin('sesudah-kirim');
+          // Chat belum terbentuk dan claude.ai sudah melaporkan galat unggah: jangan menunggu sampai batas macet
+          const gagal = /^\/chat\//.test(location.pathname) ? '' : (upErrSeen || uploadError());
+          if (gagal) { logUp('unggah-macet', { tahap: 'sesudah-kirim', batas: 'galat', galat: gagal.slice(0, 160) }); uploadEnd('galat unggah'); return { outcome: 'fail', text: 'why:upload-stalled ' + where() }; }
+          if (Date.now() - UP.t0 > upStallMs()) { logUp('unggah-macet', { tahap: 'sesudah-kirim', batas: upStallTxt(), sinyal: upSignals() }); uploadEnd('macet lebih dari ' + upStallTxt()); return { outcome: 'fail', text: 'why:upload-stalled ' + where() }; }
+          phase('unggah:menunggu');
+          started = lastChange = Date.now();
+          idleSince = 0;
+          continue;
+        }
+        if (UP) { uploadEnd(); phase('kerja'); }
+        if (!chatLogged && /^\/chat\//.test(location.pathname)) { chatLogged = true; logUp('chat-terbentuk', { url: location.href }); }
         if (Date.now() - lastPing > 15000) { lastPing = Date.now(); send({ type: 'ping' }); }   // jantung: aplikasi tahu halaman masih hidup
-        if (dirty) lastChange = Date.now();
+        if (Date.now() - lastLenAt > 5000) {
+          lastLenAt = Date.now();
+          let l = 0; try { l = ((document.body && document.body.innerText) || '').length; } catch (_) {}
+          if (l !== lastLen) { lastLen = l; lastChange = Date.now(); }
+        }
         const lt = limitText();
         const busy = !!stopBtn() || hasBusyText();
         if (lt) {
@@ -834,7 +1108,9 @@
         if (isLoggedOut()) return { outcome: 'loggedout', text: '' };
         if (isChallenge()) return { outcome: 'fail', text: 'why:challenge ' + where() };
         const md = replyMarkdown(busy);
-        if (md && md !== lastSent && (dirty || Date.now() - lastSentAt > 5000) && Date.now() - lastSentAt > 2500) await push(md);
+        if (md && !everMd) logUp('balasan-mulai', { detik: Math.round((Date.now() - started) / 1000) });
+        if (md) everMd = true;
+        if (md && md !== lastSent && (dirty || Date.now() - lastSentAt > 5000) && Date.now() - lastSentAt > 2500) { await push(md); lastChange = Date.now(); }
         dirty = false;
         if (!busy && md) {
           if (!idleSince) idleSince = Date.now();
@@ -846,8 +1122,11 @@
           }
         } else idleSince = 0;
         if (!busy && !md && Date.now() - started > 90000) return { outcome: 'fail', text: 'why:no-response ' + where() };
-        // Macet: tombol stop menyala tapi halaman tidak berubah sama sekali 8 menit. Menyerah lebih awal daripada menunggu batas waktu tahap.
-        if (busy && Date.now() - lastChange > 8 * 60 * 1000) return { outcome: 'fail', text: 'why:stuck ' + where() };
+        // Macet: tombol stop menyala tapi teks halaman tidak berubah sama sekali 10 menit. Menyerah lebih awal daripada menunggu batas waktu tahap.
+        // Tidak pernah mulai: pesan terkirim, tombol stop menyala, tapi tidak ada satu huruf balasan pun dan halaman diam 4 menit.
+        // Biasanya permintaan kirim menggantung (chat tidak pernah tersimpan di server). Gagal cepat dan boleh dikirim ulang tanpa menghitung sebagai tahap gagal.
+        if (busy && !md && !everMd && Date.now() - lastChange > 4 * 60 * 1000) return { outcome: 'fail', text: 'why:no-start ' + where() };
+        if (busy && Date.now() - lastChange > 10 * 60 * 1000) return { outcome: 'fail', text: 'why:stuck ' + where() };
       }
     } finally { mo.disconnect(); }
   }
@@ -857,12 +1136,31 @@
   // Tanpa API resmi: halaman Skills dibuka, tombol unggah ditekan, file .skill dipasang ke input file, lalu hasilnya dicek dari teks halaman.
   // Selector dibuat longgar (teks tombol), dan kalau gagal, daftar tombol yang terlihat ikut dilaporkan supaya mudah disesuaikan.
   const SKILL_ERR_RE = /already exists|sudah ada|duplicate|invalid|not a valid|failed to|couldn.t|could not|too large|terlalu besar|something went wrong|gagal|unsupported|not allowed|upgrade/i;
+  const SKILL_UPD_RE = /updated|replaced|diganti|new version|version (was )?(uploaded|added|created|saved)|diperbarui|versi baru|berhasil/i;
   const SKILL_OK_RE = /uploaded|added|installed|created|berhasil|ditambahkan|terpasang/i;
-  async function installSkill0(help, update) {
-    const name = String(help.expect || 'shirovideo').toLowerCase();
+  // v2.20g: toast hijau berisi centang ("Skill has been removed", "... has been added/uploaded/updated") = tanda berhasil dari claude.ai sendiri.
+  // Dianggap sukses hanya bila toast itu BARU (berbeda dari toast yang sudah ada sebelum tombol konfirmasi ditekan) dan setelah konfirmasi kita tekan.
+  const SKILL_DONE_RE = /\b(has|have) been (uploaded|added|installed|created|updated|replaced|saved)|\bwas (uploaded|added|installed|created|updated|replaced|saved)|\b(uploaded|added|installed|created|updated|replaced) successfully|berhasil (diunggah|ditambahkan|dipasang|diperbarui)|(telah|sudah) (diunggah|ditambahkan|dipasang|diperbarui)/i;
+  const DEL_DONE_RE = /\b(has|have) been (removed|deleted)|\bwas (removed|deleted)|\b(removed|deleted) successfully|berhasil dihapus|(telah|sudah) dihapus/i;
+  const toastNow = () => [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' ').trim();
+  // Pelacakan untuk overlay aplikasi: hanya mencatat, tidak mengubah alur
+  const sk = () => {};   // log rinci pemasangan dimatikan; hasil per akun tetap dilaporkan
+  const desc = (e) => {
+    if (!e) return null;
+    const s = (x) => String((x && (x.innerText || x.textContent)) || '').replace(/\s+/g, ' ').trim();
+    let row = e; for (let i = 0; i < 4 && row.parentElement && s(row).length < 40; i++) row = row.parentElement;
+    return { tag: e.tagName, label: ((e.getAttribute('aria-label') || '') + ' ' + s(e)).trim().slice(0, 60), sekitar: s(row).slice(0, 160) };
+  };
+  async function installSkill0(help, update, inplace) {
+    // help.expect boleh memuat beberapa judul dipisah "|" (judul tampilan di claude.ai lebih dulu, nama dari file sebagai cadangan)
+    const names = String(help.expect || '').split('|').map((x) => normName(x)).filter(Boolean);
     const force = help.baitCmd === 'force';
     const pageText = () => ((document.body && document.body.innerText) || '').toLowerCase();
-    const hasName = () => pageText().includes(name);
+    // v2.20: nama pendek/umum ("pdf", "docx") ada di teks halaman mana pun, jadi cocokkan judul PERSIS (teks milik elemen itu sendiri).
+    // Substring di seluruh halaman hanya untuk nama panjang (>= 8 huruf), supaya perilaku untuk nama seperti "shirovideo" tidak berubah.
+    const ownTxt = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    const exactTitle = () => [...document.querySelectorAll('a, h1, h2, h3, h4, h5, p, span, div')].some((e) => vis(e) && !e.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, aside, [role="navigation"]') && names.includes(normName(ownTxt(e))));
+    const hasName = () => { if (!names.length) return false; if (exactTitle()) return true; const t = normName(pageText()); return names.some((n) => n.length >= 8 && t.includes(n)); };   // judul di claude.ai berbeda ejaan: "Laporan akademik" vs laporan-akademik
     const clickable = () => [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].filter(vis);
     const labelTxt = (b) => ((b.getAttribute('aria-label') || '') + ' ' + txt(b)).trim();
     const clickBy = (re) => { const b = clickable().find((x) => re.test(labelTxt(x))); if (!b) return false; try { b.click(); } catch (_) { return false; } return true; };
@@ -877,11 +1175,13 @@
     // dan nama file yang dipilih ikut tampil di halaman (jangan dianggap tanda sukses).
     const isUploadPath = () => /\/plugins\/new\/upload/i.test(location.pathname);
     const onUploadPage = isUploadPath();
-    const already = update || onUploadPage ? false : hasName();   // update: versi lama baru saja dihapus, anggap belum ada
-    if (already && !force) return { outcome: 'skill-has', text: 'sudah terpasang' };
+    const already = inplace ? true : (update || onUploadPage ? false : hasName());   // inplace (v2.10): skill sudah ada dan kita mengunggah versi baru; tidak ada penghapusan
+    sk('Halaman siap', { url: location.href, judul: document.title, command: help.baitCmd, inplace: !!inplace, halamanUnggah: onUploadPage, sudahAda: already, namaDicari: names });
+    if (already && !force && !inplace) return { outcome: 'skill-has', text: 'sudah terpasang' };
 
     const files = await readUploadFiles(help.uploads || []);
     if (typeof files === 'string') return { outcome: 'fail', text: 'why:skill-' + files + ' ' + where() };
+    sk('File terbaca', files.map((f) => ({ nama: f.name, byte: f.size })));
 
     phase('skill:tombol');
     // Halaman claude.ai/plugins: tombol "Add" (kanan atas) -> "Upload plugin". Kalau tombol Add tidak ada (tampilan sempit / halaman lain),
@@ -930,8 +1230,9 @@
       }
     }
     let input = dropped ? null : document.querySelector('input[type="file"]');
+    if (inplace && !input && !dropped) input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
     if (!input && onUploadPage && !dropped) input = await waitFor(() => document.querySelector('input[type="file"]'), 4000, 250);
-    for (let i = 0; i < 4 && !input && !dropped; i++) {
+    for (let i = 0; i < 4 && !input && !dropped && !inplace; i++) {
       if (!uploadItem()) {
         const ab = addBtn();
         if (ab) { try { ab.click(); } catch (_) {} await sleep(900); }
@@ -947,13 +1248,14 @@
       input = await waitFor(() => document.querySelector('input[type="file"]'), 3000, 250);
     }
     if (!input && !dropped) {
-      if (!uploadItem() && !addBtn() && !onUploadPage) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
+      if (!inplace && !uploadItem() && !addBtn() && !onUploadPage) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
       // Cadangan: jatuhkan file ke halaman
       try { await dropOn(zone()); dropped = true; } catch (_) {}
       if (!dropped) return { outcome: 'fail', text: 'why:skill-no-upload ' + where(), cards: diag() };
     }
 
     phase('skill:pasang');
+    sk('Penyerahan file', { dijatuhkan: dropped, adaInput: !!input, namaFileTampil: fileShown() });
     if (input && !dropped) {
       try {
         const dt = new DataTransfer();
@@ -965,49 +1267,74 @@
     }
 
     phase('skill:tunggu');
-    const end = Date.now() + 90000;
-    let sawDialog = false, clicked = 0, errTxt = '';
+    const end = Date.now() + 150000;   // unggahan besar kadang lama (toast "Uploading...")
+    const toast0 = toastNow();   // toast yang sudah ada sebelum konfirmasi: bukan bukti sukses
+    let sawDialog = false, clicked = 0, errTxt = '', closedAt = 0, lastState = '';
+    const won = (rule, text) => {
+      sk('SUKSES diakui lewat aturan: ' + rule, { klikKonfirmasi: clicked, dialogPernahMuncul: sawDialog, namaFileTampil: fileShown(), url: location.href, bukti: text }, clicked ? 'ok' : 'warn');
+      if (!clicked) sk('MENCURIGAKAN: dinyatakan sukses tanpa satu pun tombol konfirmasi ditekan', null, 'warn');
+      return { outcome: 'skill-ok', text };
+    };
     while (Date.now() < end) {
       await sleep(1000);
       const dlg = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis);
       const alerts = [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' ');
       const dtxt = dlg.map(txt).join(' ');
       if (dlg.length) sawDialog = true;
+      const state = JSON.stringify({ path: location.pathname, dialog: dtxt.slice(0, 160), toast: alerts.slice(0, 200), fileTampil: fileShown(), tombolUpload: isOn(submitBtn()), klik: clicked });
+      if (state !== lastState) { lastState = state; sk('Keadaan halaman', state); }
       const bad = SKILL_ERR_RE.exec(alerts + ' ' + dtxt);
       if (bad) { errTxt = (alerts + ' ' + dtxt).slice(0, 200); break; }
+      // v2.20g: toast sukses baru dari claude.ai (centang hijau) setelah kita menekan konfirmasi
+      if (clicked >= 1 && alerts && alerts !== toast0 && SKILL_DONE_RE.test(alerts)) return won('toast sukses claude.ai', alerts.slice(0, 120));
       // Halaman unggah: setelah kartu file tampil, cari tombol "Upload" di bagian bawah dan tekan sekali, hanya kalau menyala. Tombol nonaktif tidak dihitung.
-      if (onUploadPage && clicked < 1 && fileShown() && isOn(submitBtn())) { try { submitBtn().click(); clicked++; } catch (_) {} await sleep(1500); continue; }
+      if (onUploadPage && clicked < 1 && fileShown() && isOn(submitBtn())) { try { sk('Klik tombol kirim', desc(submitBtn())); submitBtn().click(); clicked++; } catch (_) {} await sleep(1500); continue; }
       // Dialog konfirmasi (halaman Plugins biasa): tekan tombol utama yang aktif, maksimal dua kali
       if (!onUploadPage && dlg.length && clicked < 2) {
         const b = [...dlg[0].querySelectorAll('button')].filter(vis).find((x) => isOn(x) && /^(upload|install|add|confirm|save|continue|create|unggah|pasang|simpan|lanjut)\b/i.test(labelTxt(x)));
-        if (b) { try { b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
+        if (b) { try { sk('Klik konfirmasi dialog', desc(b)); b.click(); clicked++; } catch (_) {} await sleep(1500); continue; }
       }
-      if (SKILL_OK_RE.test(alerts)) return { outcome: 'skill-ok', text: alerts.slice(0, 120) };
-      if (onUploadPage && !isUploadPath() && !dlg.length) return { outcome: 'skill-ok', text: 'halaman pindah setelah unggah: ' + location.pathname.slice(0, 40) };
-      if (!onUploadPage && !already && hasName() && !dlg.length) return { outcome: 'skill-ok', text: 'nama skill tampil di daftar' };
-      if (already && sawDialog && !dlg.length) return { outcome: 'skill-ok', text: 'dialog selesai tanpa galat (belum bisa dipastikan versinya)' };
+      // Update di tempat: kata longgar (uploaded/added/created) bisa muncul dari kartu file atau toast lama sebelum versi baru benar-benar tersimpan.
+      // Sukses hanya diakui bila tombol konfirmasi sudah kita tekan dan toast menyebut update / versi baru; selain itu lanjut menunggu, lalu 'skill-unsure'.
+      // v2.19: server menjawab 200 lalu halaman pindah ke /plugins/id/<nama>@My Uploads dengan toast "Replaced <nama>" (di dalam role=dialog, jadi !dlg.length tidak pernah benar)
+      if (inplace && clicked >= 1) {
+        const pn = normName(decodeURIComponent(location.pathname)), tn = normName(alerts + ' ' + dtxt);
+        if (names.some((n) => tn.includes('replaced' + n))) return won('toast Replaced <nama>', (alerts + ' ' + dtxt).trim().slice(0, 120));
+        if (names.some((n) => pn.includes(n)) && pn.includes('myuploads')) return won('URL pindah ke halaman skill (My Uploads)', location.pathname.slice(0, 80));
+      }
+      if (inplace) { if (clicked >= 1 && !dlg.length && SKILL_UPD_RE.test(alerts)) return won('toast update', alerts.slice(0, 120)); }
+      else if (SKILL_OK_RE.test(alerts)) return won('toast cocok SKILL_OK_RE', alerts.slice(0, 120));
+      if (onUploadPage && !isUploadPath() && !dlg.length) return won('URL pindah dari halaman unggah', 'halaman pindah setelah unggah: ' + location.pathname.slice(0, 40));
+      if (!onUploadPage && !already && hasName() && !dlg.length) return won('nama skill ada di teks halaman', 'nama skill tampil di daftar');
+      if (already && sawDialog && !dlg.length && (clicked < 1 || (closedAt = closedAt || Date.now()) < Date.now() - 6000)) return { outcome: 'skill-unsure', text: 'dialog tertutup tanpa pesan sukses; versi baru BELUM terbukti terpasang' };   // dulu dilaporkan skill-ok (positif palsu)
     }
     if (errTxt) return { outcome: 'fail', text: 'why:skill-error ' + errTxt, cards: diag() };
-    return { outcome: 'fail', text: 'why:skill-timeout ' + where() + ` dropped=${dropped ? 1 : 0} input=${input ? 1 : 0} diterima=${fileShown() ? 1 : 0} klik=${clicked}`, cards: diag() };
+    {
+      const alertsNow = [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' ').slice(0, 160);
+      const dlgNow = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis).map(txt).join(' ').slice(0, 160);
+      const mainNow = String(((document.querySelector('main') || document.body) || {}).innerText || '').replace(/\s+/g, ' ').slice(0, 300);
+      return { outcome: 'fail', text: 'why:skill-timeout ' + where() + ` dropped=${dropped ? 1 : 0} input=${input ? 1 : 0} diterima=${fileShown() ? 1 : 0} klik=${clicked}`, cards: `toast: ${alertsNow.slice(0, 90) || '-'} | dialog: ${dlgNow.slice(0, 90) || '-'}` };
+    }
   }
 
   // ---------- Update skill: hapus versi lama dulu ----------
   // Dibuka di claude.ai/plugins (daftar). Cari baris skill (judul persis sama dengan nama skill), ketuk titik tiga di baris itu, pilih Delete,
   // setujui dialog konfirmasi, tunggu barisnya hilang. Hanya baris dengan judul persis sama yang dihapus, maksimal 3 kali (kalau ada kembar).
   // Kalau baris tidak ada, tidak ada yang dihapus dan pemasangan lanjut (skill belum pernah terpasang di akun itu).
-  const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const normName = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');   // v2.20: huruf/angka bahasa apa pun (dulu hanya a-z, nama non-Latin jadi kosong)
   async function deleteOldSkill(help) {
-    const want = normName(help.expect || 'shirovideo');
+    const wants = String(help.expect || '').split('|').map((x) => normName(x)).filter(Boolean);
     const lbl = (b) => ((b.getAttribute('aria-label') || '') + ' ' + txt(b)).trim();
     const clickables = () => [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].filter(vis);
     const ownText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
     const titles = () => [...document.querySelectorAll('a, h1, h2, h3, h4, h5, p, span, div')]
-      .filter((e) => vis(e) && !e.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') && normName(ownText(e)) === want);
+      .filter((e) => vis(e) && !e.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, aside, [role="navigation"]') && wants.includes(normName(ownText(e))));
     const pageLen = () => ((document.body && document.body.innerText) || '').length;
     const errNow = () => { const al = [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' '); return SKILL_ERR_RE.test(al) ? al.slice(0, 160) : ''; };
     const MORE_RE = /more|option|menu|action|opsi|lainnya|^[.…⋯·\s]+$/i;
     const diag = () => 'tombol: ' + clickables().map(lbl).filter(Boolean).slice(0, 25).map((x) => x.slice(0, 28)).join(' | ');
 
+    if (!wants.length) return { stop: { outcome: 'fail', text: 'why:skill-no-name nama skill kosong, tidak ada yang dihapus' } };
     phase('skill:hapus');
     await waitFor(() => pageLen() > 300 || isLoggedOut(), 60000, 400);
     if (isLoggedOut()) return { stop: { outcome: 'loggedout', text: '' } };
@@ -1064,16 +1391,279 @@
     return { note: removed ? `versi lama dihapus (${removed})` : 'versi lama tidak ditemukan' };
   }
 
-  async function installSkill(help) {
-    const update = help.baitCmd === 'update';
-    let note = '';
-    if (update) {
-      const d = await deleteOldSkill(help);
-      if (d.stop) return d.stop;
-      note = d.note;
+  // ---------- Update skill di tempat (v2.10): ketuk "Upload new version", tanpa menghapus versi lama ----------
+  // Dibuka di claude.ai/plugins. Cari baris skill (judul persis sama dengan nama skill). Tombol "Upload new version" dicari berurutan:
+  // (1) langsung di halaman, (2) di menu titik tiga baris itu, (3) setelah baris dibuka (halaman detail), langsung atau lewat titik tiga di sana.
+  // Skill tidak ada di daftar: { absent: true } (pemanggil memasang biasa). Tombol tidak ketemu: gagal dengan daftar tombol yang terlihat.
+  const NEWVER_RE = /(upload|unggah)\s+(a\s+)?(new|newer|baru)\s+(version|versi)|(upload|unggah)\s+(version|versi)\s+(baru)|new version|versi baru/i;
+  // v2.20: mode 'delete' memakai pencarian baris yang sama persis (tab Skills, Show all, judul persis, titik tiga, halaman detail, Your library),
+  // tetapi yang diketuk item "Delete", bukan "Upload new version". Item Delete hanya diterima di dalam menu baris itu, atau di halaman detail
+  // yang judul h1/h2-nya persis nama skill (tombol "Delete" sembarang di halaman tidak disentuh).
+  async function openNewVersion(help, mode) {
+    const del = mode === 'delete';
+    const wants = String(help.expect || '').split('|').map((x) => normName(x)).filter(Boolean);
+    const lbl = (b) => ((b.getAttribute('aria-label') || '') + ' ' + txt(b)).trim();
+    const clickables = () => [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].filter(vis);
+    const ownText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    // v2.10b: judul boleh sedikit berbeda dari nama skill (huruf besar, akhiran pendek), dan tidak boleh berasal dari sidebar (judul chat)
+    // v2.20f: baris HANTU. Log akun shirojustneko00: judul "Shirovideo" cocok pada kotak abu-abu (pointer-events-none, tanpa tombol View / More actions)
+    // padahal baris asli tersembunyi di balik "Show all" (Your plugins hanya menampilkan 4). Karena judul sudah "ketemu", Show all tidak pernah diketuk.
+    // Baris asli = ada tombol "View <nama>" atau "More actions/options for <nama>" di leluhur dekat. UI tanpa tombol berlabel begitu (bahasa lain): syarat dilewati.
+    const rowLabelRe = (w) => ['view' + w, 'moreactionsfor' + w, 'moreoptionsfor' + w];
+    const anyRowLabels = () => clickables().some((b) => /^(view|more (actions|options)) /i.test(lbl(b).trim()));
+    const realRow = (e) => {
+      if (!anyRowLabels()) return true;
+      for (let n = e, i = 0; n && n !== document.body && i < 9; n = n.parentElement, i++) {
+        for (const b of n.querySelectorAll('button, [role="button"], a')) { if (!vis(b)) continue; const l = normName(lbl(b)); if (wants.some((w) => rowLabelRe(w).includes(l))) return true; }
+      }
+      return false;
+    };
+    const titles = () => [...document.querySelectorAll('a, h1, h2, h3, h4, h5, p, span, div')]
+      .filter((e) => { if (!vis(e) || e.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, aside, [role="navigation"]')) return false; return wants.includes(normName(ownText(e))) && realRow(e); });   // v2.19: nama harus PERSIS sama dengan skill yang dipasang (tanpa toleransi akhiran)
+    const pageLen = () => ((document.body && document.body.innerText) || '').length;
+    const MORE_RE = /more|option|menu|action|opsi|lainnya|^[.…⋯·\s]+$/i;
+    const diag = () => 'tombol: ' + clickables().filter((b) => !b.closest('nav, aside, [role="navigation"]')).map(lbl).filter(Boolean).slice(0, 25).map((x) => x.slice(0, 28)).join(' | ');
+    const listSnap = () => { const m = document.querySelector('main') || document.body; return 'teks halaman: ' + String((m && m.innerText) || '').replace(/\s+/g, ' ').slice(0, 520); };
+    const DEL_RE = /^(delete|hapus|remove)$/i;
+    const ITEM_RE = del ? DEL_RE : NEWVER_RE;
+    const onDetail = () => del && [...document.querySelectorAll('h1, h2')].some((h) => vis(h) && !h.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, aside, [role="navigation"]') && wants.includes(normName(txt(h))));
+    // v2.20b: menu aksi kadang tanpa role=menu (log: menu terbuka tetapi Delete baru ketemu 7 detik kemudian lewat halaman detail). Menu dikenali dari
+    // leluhur kecil (< 260 huruf) yang juga memuat item aksi tetangga (Rename / Duplicate / Download / Upload new version / Edit with Claude).
+    const inActionMenu = (e) => { let n = e.parentElement; for (let i = 0; n && n !== document.body && i < 6; n = n.parentElement, i++) { const t = txt(n); if (t.length < 260 && /rename|duplicate|download|upload new version|edit with claude|ganti nama|duplikat|unduh/i.test(t)) return true; } return false; };
+    const delOk = (e) => !del || !!e.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]') || inActionMenu(e) || (onDetail() && !!e.closest('button, [role="button"]'));
+    const newVerItem = () => [...document.querySelectorAll('[role="menuitem"], [role="option"], button, a, li, div, span')]
+      .filter((e) => vis(e) && ITEM_RE.test(txt(e)) && txt(e).length < (del ? 20 : 60) && ![...e.children].some((c) => ITEM_RE.test(txt(c))) && delOk(e))[0];
+    const clickIt = (e) => { sk(del ? 'Klik "Delete"' : 'Klik "Upload new version"', desc(e), 'warn'); try { (e.closest('[role="menuitem"], [role="option"], button, a, li') || e).click(); return true; } catch (_) { return false; } };
+    // v2.20c: pemicu menu (Radix/shadcn) selalu punya aria-haspopup / aria-expanded, apa pun label-nya. Sesi tersembunyi tidak punya layar,
+    // jadi posisi (getBoundingClientRect) tidak bisa dipakai; urutan DOM bisa: dari judul naik sampai leluhur pertama yang memuat pemicu,
+    // lalu ambil pemicu pertama yang LETAKNYA SETELAH judul. Salah baris tertangkap oleh cek dialog (nama skill harus cocok).
+    const popTriggers = (n, t) => [...n.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"]), button[aria-expanded], [role="button"][aria-expanded]')]
+      .filter((b) => vis(b) && !b.contains(t) && !t.contains(b) && !b.closest('nav, aside, [role="navigation"], [role="dialog"], [role="menu"]'));
+    const popNear = (t) => {
+      for (let n = t.parentElement, i = 0; n && n !== document.body && i < 10; n = n.parentElement, i++) {
+        const c = popTriggers(n, t);
+        if (!c.length) continue;
+        if (c.length === 1) return c[0];
+        const after = c.filter((b) => t.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return after[0] || null;
+      }
+      return null;
+    };
+    const moreBtnNear = (t) => {
+      { const pb = popNear(t); if (pb) return pb; }
+      for (let n = t.parentElement, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
+        const bs = [...n.querySelectorAll('button, [role="button"]')].filter((b) => vis(b) && !b.contains(t) && !t.contains(b));
+        let c = bs.filter((b) => { const l = lbl(b); return !l || MORE_RE.test(l) || (b.querySelector('svg') && l.length < 3); });
+        if (c.length > 1) c = c.filter((b) => MORE_RE.test(lbl(b)) && lbl(b));
+        if (c.length === 1) return c[0];
+        if (c.length > 1) {   // v2.20b: beberapa baris sekaligus di leluhur ini: ambil yang sejajar dengan judul (selisih tinggi < 48px)
+          try {
+            const tr = t.getBoundingClientRect(), ty = tr.top + tr.height / 2;
+            const near = c.map((b) => { const r = b.getBoundingClientRect(); return { b, d: Math.abs(r.top + r.height / 2 - ty) }; }).sort((x, y) => x.d - y.d);
+            if (near[0].d < 48 && (!near[1] || near[1].d - near[0].d > 20)) return near[0].b;
+          } catch (_) {}
+        }
+        if (bs.length > 1 && !c.length) break;
+      }
+      return null;
+    };
+    // Titik tiga kadang baru muncul saat baris disentuh (hover) atau diklik. Tombol yang label-nya memuat nama skill dipilih lebih dulu
+    // (mis. "More options for Shirovideo"), supaya tidak salah baris.
+    // v2.19: label harus "More actions/options for <nama skill>" PERSIS, di luar sidebar. Dulu tombol sidebar "More options for <judul chat ... shirovideo>" ikut cocok.
+    const labeledMore = () => clickables().find((b) => {
+      if (b.closest('nav, aside, [role="navigation"], [role="dialog"], [role="menu"]')) return false;
+      const l = normName(lbl(b));
+      return wants.some((w) => l === 'moreactionsfor' + w || l === 'moreoptionsfor' + w);
+    });
+    const labeledMoreLoose = () => clickables().find((b) => !b.closest('nav, aside, [role="navigation"], [role="dialog"], [role="menu"]') && /more|option|action|opsi|menu/i.test(lbl(b)) && wants.some((w) => w.length >= 3 && normName(lbl(b)).includes(w)));
+    const hover = (t) => {
+      let n = t;
+      for (let i = 0; i < 5 && n && n !== document.body; i++, n = n.parentElement) {
+        for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) { try { n.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window })); } catch (_) {} }
+      }
+    };
+    // buka menu titik tiga di dekat elemen t, cari item versi baru
+    const viaMenu = async (t) => {
+      let mb = labeledMore() || moreBtnNear(t) || labeledMoreLoose();
+      if (!mb) { hover(t); await sleep(600); mb = labeledMore() || moreBtnNear(t) || labeledMoreLoose(); }
+      if (!mb) {
+        // v2.20b: tidak ada tombol titik tiga untuk baris ini: laporkan tombol di sekitar judul supaya penyebabnya kelihatan di Log proses
+        const near = []; for (let n = t.parentElement, i = 0; n && n !== document.body && i < 6; n = n.parentElement, i++) near.push({ naik: i, tombol: [...n.querySelectorAll('button, [role="button"]')].filter(vis).slice(0, 8).map((b) => (lbl(b) || '(tanpa label)').slice(0, 30)) });
+        let html = ''; try { let a = t; for (let i = 0; i < 3 && a.parentElement && a.parentElement !== document.body; i++) a = a.parentElement; html = String(a.outerHTML || '').replace(/\s+/g, ' ').slice(0, 700); } catch (_) {}
+        sk('Tombol titik tiga TIDAK ketemu untuk baris ini', { judul: desc(t), sekitar: near, html }, 'warn');
+        return false;
+      }
+      sk('Klik menu titik tiga', desc(mb));
+      try { mb.click(); } catch (_) { return false; }
+      await sleep(900);
+      if (!(await waitFor(newVerItem, 3500, 250))) { try { document.body.click(); } catch (_) {} return false; }
+      return clickIt(newVerItem());
+    };
+
+    if (!wants.length) return { stop: { outcome: 'fail', text: 'why:skill-no-name nama skill kosong' } };
+    phase(del ? 'skill:hapus' : 'skill:versi-baru');
+    await waitFor(() => pageLen() > 300 || isLoggedOut(), 60000, 400);
+    if (isLoggedOut()) return { stop: { outcome: 'loggedout', text: '' } };
+    if (isChallenge()) return { stop: { outcome: 'fail', text: 'why:challenge ' + where() } };
+    await sleep(3000);   // daftar plugin dimuat belakangan
+
+    // v2.19: urutan: (1) tab Skills, (2) cari judul PERSIS sama di daftar (Show all, scroll), (3) kotak Search, (4) kalau tetap tidak ada: Your library > Plugins, ulangi.
+    // Kotak Search hanya cadangan: di beberapa akun ia memindahkan halaman ke ?in=explore (hasil pencarian tanpa menu titik tiga).
+    const inSide = (b) => !!b.closest('nav, aside, [role="navigation"], [role="dialog"]');
+    // v2.20e: halaman Plugins (tab All) hanya menampilkan sebagian di "Your plugins". Kalau judul tidak ada di halaman: ketuk "Show all" milik
+    // "Your plugins" (bukan "Show all" milik "Popular plugins"), bukan tab Skills. listComplete = daftar sudah lengkap (Show all diketuk, atau memang tidak ada tombolnya).
+    let listComplete = false;
+    const searchBox = () => [...document.querySelectorAll('input')].find((i) => vis(i) && !inSide(i) && /search|cari/i.test((i.getAttribute('placeholder') || '') + ' ' + (i.getAttribute('aria-label') || '')));
+    const settle = async (ms) => { await sleep(ms); await waitFor(() => pageLen() > 300, 10000, 400); };
+    const showAllAndScroll = async () => {
+      for (let k = 0; k < 3 && !titles().length; k++) {
+        const sas = clickables().filter((x) => !inSide(x) && /^(show all|lihat semua)\b/i.test(lbl(x)));
+        const mine = sas.find((x) => { let n = x.parentElement; for (let i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) { if (/^\s*(your plugins|plugin(s)? kamu|plugin anda)/i.test(txt(n))) return true; } return false; });
+        const sa = mine || sas[0];
+        if (sa) { sk('Ketuk Show all', desc(sa)); try { sa.click(); } catch (_) {} listComplete = true; await settle(2500); }
+        else listComplete = true;   // tidak ada tombol Show all: semua plugin sudah tampil
+        if (!titles().length) {
+          try { const m = document.querySelector('main') || document.scrollingElement; if (m) m.scrollTop = m.scrollHeight; window.scrollTo(0, document.body.scrollHeight); } catch (_) {}
+          await waitFor(() => titles().length > 0, 3000, 400);
+        }
+      }
+    };
+    const byTitle = async () => {
+      await waitFor(() => titles().length > 0, 7000, 400);   // baris dimuat belakangan (sempat tampil kerangka kosong)
+      if (!titles().length) await showAllAndScroll();
+      if (!titles().length) {
+        const sb = searchBox(); const q = String(help.expect || '').split('|')[0] || '';
+        if (sb && q) { sk('Cari nama skill', { q }); try { setValue(sb, q); } catch (_) {} await sleep(1800); await waitFor(() => titles().length > 0, 5000, 400); }
+      }
+      return titles().length;
+    };
+    // Dari daftar judul yang cocok: coba tiap kandidat (maks 4), bukan hanya yang pertama
+    const openFromTitles = async () => {
+      const ts = titles();
+      sk(`Judul cocok di halaman: ${ts.length}`, { dicari: wants, cocok: ts.slice(0, 6).map(desc), url: location.href }, ts.length === 1 ? 'page' : 'warn');
+      if (!ts.length) return null;
+      if (newVerItem() && clickIt(newVerItem())) return { ok: true, how: 'tombol' };
+      for (let i = 0; i < Math.min(ts.length, 4); i++) { if (await viaMenu(ts[i])) return { ok: true, how: i ? 'menu-' + (i + 1) : 'menu' }; }
+      // ketuk barisnya: titik tiga muncul di baris itu, atau halaman detail skill terbuka
+      const t = ts[0];
+      try { (t.closest('a') || t).click(); } catch (_) {}
+      await sleep(2200);
+      if (newVerItem() && clickIt(newVerItem())) return { ok: true, how: 'detail' };
+      const t2 = titles()[0] || [...document.querySelectorAll('h1, h2')].filter(vis)[0] || t;
+      if (await viaMenu(t2)) return { ok: true, how: 'klik-baris-menu' };
+      if (await waitFor(newVerItem, 3000, 250) && clickIt(newVerItem())) return { ok: true, how: 'detail-lambat' };
+      { const t3 = titles()[0] || [...document.querySelectorAll('h1, h2')].filter(vis)[0]; if (t3) hover(t3); await sleep(600); }
+      if (await viaMenu(titles()[0] || t2)) return { ok: true, how: 'cari-ulang-menu' };
+      return { fail: true };
+    };
+    // Jalur cadangan: sidebar "Your library" (atau "Library"), lalu "Plugins", lalu cari lagi
+    const toLibrary = async () => {
+      const lib = clickables().find((x) => /^(your library|library)$/i.test(lbl(x)));
+      if (!lib) { sk('Your library tidak ada', null, 'warn'); return false; }
+      sk('Jalur cadangan: Your library', desc(lib), 'warn');
+      try { lib.click(); } catch (_) { return false; }
+      await settle(2500);
+      const pl = clickables().find((x) => /^plugins?$/i.test(lbl(x)));
+      if (pl) { sk('Ketuk Plugins', desc(pl), 'warn'); try { pl.click(); } catch (_) {} await settle(2500); }
+      return true;
+    };
+
+    let res = null;
+    if (await byTitle()) res = await openFromTitles();
+    if (!res || res.fail) {
+      const hadTitle = !!(res && res.fail);
+      if (await toLibrary()) {
+        if (await byTitle()) { const r2 = await openFromTitles(); if (r2) res = r2; }
+      }
+      if (!res) return { absent: true, snap: listSnap(), complete: listComplete };   // tidak ketemu di semua jalur: pemanggil menjalankan skenario Add
+      if (res.fail) return { stop: { outcome: 'fail', text: 'why:skill-newversion-button ' + where() + (hadTitle ? ' judul=ada' : ''), cards: diag() } };
     }
-    const r = await installSkill0(help, update);
-    if (note && r.outcome === 'skill-ok') r.text = (note + '; ' + (r.text || '')).slice(0, 140);
+    return res;
+  }
+
+  // v2.20: hapus skill dengan prosedur yang sama dengan update: cari baris dengan judul PERSIS (openNewVersion mode 'delete'), ketuk Delete,
+  // pastikan dialog konfirmasi memang untuk skill ini, setujui, tunggu barisnya hilang. Ulang maksimal 3 kali (baris kembar); baris tidak ada lagi = selesai.
+  const DEL_OK_RE = /deleted|removed|dihapus|terhapus/i;
+  async function removeSkill(help) {
+    const wants = String(help.expect || '').split('|').map((x) => normName(x)).filter(Boolean);
+    if (!wants.length) return { outcome: 'fail', text: 'why:skill-no-name nama skill kosong, tidak ada yang dihapus' };
+    const dlgs = () => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis);
+    const rowCount = () => [...document.querySelectorAll('a, h1, h2, h3, h4, h5, p, span, div')].filter((e) => vis(e) && !e.closest('[role="dialog"], [role="alertdialog"], [role="menu"], nav, aside, [role="navigation"]') && wants.includes(normName([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('')))).length;
+    const toastTxt = () => [...document.querySelectorAll('[role="alert"], [role="status"], [data-sonner-toast], [class*="toast" i]')].filter(vis).map(txt).join(' ');
+    let removed = 0;
+    for (let k = 0; k < 3; k++) {
+      const o = await openNewVersion(help, 'delete');
+      if (o.stop) return removed ? { outcome: 'fail', text: 'why:skill-delete-partial dihapus=' + removed + ' lalu: ' + String(o.stop.text || '').slice(0, 120), cards: o.stop.cards } : o.stop;
+      if (o.absent) {
+        // v2.20e: "tidak ada" hanya dipercaya setelah daftar lengkap (Show all diketuk, atau memang tidak ada tombolnya). Selain itu gagal, bukan "tidak ada".
+        if (!o.complete) return { outcome: 'fail', text: 'why:skill-list-incomplete ' + where() + (removed ? ' dihapus=' + removed : ''), cards: o.snap || '' };
+        break;
+      }
+      sk('Jalur hapus', 'item Delete ditemukan lewat: ' + o.how);
+      const before = rowCount(), url0 = location.pathname, toast0 = toastNow();
+      await waitFor(() => dlgs().length > 0, 8000, 250);
+      if (dlgs().length) {
+        // dialog harus untuk skill ini ("Delete <nama>?"); salah sasaran: tutup, jangan hapus apa pun
+        const dl = dlgs().map(txt).join(' ');
+        const hd = [...document.querySelectorAll('[role="dialog"] h1, [role="dialog"] h2, [role="dialog"] h3, [role="dialog"] [role="heading"], [role="alertdialog"] h2, [role="alertdialog"] [role="heading"]')].filter(vis).map(txt).find((x) => /(delete|remove|hapus)/i.test(x));
+        const cand = hd ? normName(hd.replace(/^\s*(delete|remove|hapus)\s+(skill|plugin)?\s*/i, '')) : '';
+        const okT = (cand && wants.includes(cand)) || wants.some((w) => (!hd || w.length >= 8) && normName(dl).includes(w));
+        if (!okT) {
+          sk('Dialog hapus salah sasaran, ditutup', { dialog: dl.slice(0, 100), dicari: wants }, 'warn');
+          const cb = [...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].filter(vis).find((x) => /^(cancel|batal|close|tutup)\b/i.test(((x.getAttribute('aria-label') || '') + ' ' + txt(x)).trim()));
+          try { if (cb) cb.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (_) {}
+          return { outcome: 'fail', text: 'why:skill-wrong-target ' + where() + ' dialog=' + dl.slice(0, 80) };
+        }
+        const cbtn = [...dlgs()[0].querySelectorAll('button')].filter(vis).find((x) => !x.disabled && x.getAttribute('aria-disabled') !== 'true' && /^(delete|hapus|remove|confirm|yes|ya)\b/i.test(((x.getAttribute('aria-label') || '') + ' ' + txt(x)).trim()));
+        if (!cbtn) return { outcome: 'fail', text: 'why:skill-delete-confirm ' + where(), cards: 'tombol dialog: ' + [...dlgs()[0].querySelectorAll('button')].filter(vis).map(txt).join(' | ').slice(0, 160) };
+        sk('Klik konfirmasi hapus', desc(cbtn)); try { cbtn.click(); } catch (_) {}
+      }
+      // tunggu: dialog tertutup dan baris berkurang / halaman pindah / toast "deleted"
+      const end = Date.now() + 25000; let done = false;
+      while (Date.now() < end) {
+        await sleep(800);
+        const al = toastTxt();
+        const bad = SKILL_ERR_RE.exec(al);
+        if (bad) return { outcome: 'fail', text: 'why:skill-delete-error ' + al.slice(0, 160) };
+        if (al && al !== toast0 && DEL_DONE_RE.test(al)) { sk('Hapus berhasil: toast claude.ai', al.slice(0, 120), 'ok'); done = true; break; }   // v2.20g: toast hijau "Skill has been removed"
+        if (!dlgs().length && (rowCount() < before || location.pathname !== url0 || DEL_OK_RE.test(al))) { done = true; break; }
+      }
+      if (!done) return { outcome: 'fail', text: 'why:skill-delete-timeout ' + where() + ` baris=${rowCount()}/${before}`, cards: 'toast: ' + (toastTxt().slice(0, 90) || '-') };
+      removed++;
+      await sleep(1500);
+    }
+    return removed ? { outcome: 'skill-removed', text: `dihapus (${removed})` } : { outcome: 'skill-none', text: 'tidak ditemukan di akun ini' };
+  }
+
+  async function installSkill(help) {
+    // Hapus skill (v2.18): hanya baris yang judulnya persis sama dengan nama skill; tidak memasang apa pun
+    if (help.baitCmd === 'remove') return removeSkill(help);
+    const update = help.baitCmd === 'update';
+    if (!update) return installSkill0(help, false, false);
+    const o = await openNewVersion(help);
+    if (o.stop) return o.stop;
+    sk('Jalur update', o.absent ? 'skill tidak ketemu di daftar' : 'tombol versi baru ditemukan lewat: ' + o.how);
+    if (o.absent) return { outcome: 'fail', text: 'why:skill-absent ' + where(), cards: o.snap || '' };   // belum ada di akun ini: aplikasi memasang lewat halaman unggah
+    await sleep(1200);   // dialog unggah versi baru terbuka
+    // v2.19: pastikan dialog memang untuk skill ini ("Upload a new version of <nama>"). Salah sasaran: tutup dialog, jangan unggah apa pun.
+    {
+      const wants = String(help.expect || '').split('|').map((x) => normName(x)).filter(Boolean);
+      const dl = () => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(vis).map(txt).join(' ');
+      await waitFor(() => /upload a new version of/i.test(dl()), 8000, 250);   // dialog bisa masih "Loading"
+      const head = normName(dl()).slice(0, 80);
+      // v2.20: bandingkan seluruh judul dialog dengan nama skill (awalan saja menyamakan "Pdf" dengan "Pdf reading"); tanpa elemen judul: cara lama
+      const hd = [...document.querySelectorAll('[role="dialog"] h1, [role="dialog"] h2, [role="dialog"] h3, [role="dialog"] [role="heading"], [role="alertdialog"] h2, [role="alertdialog"] [role="heading"]')].filter(vis).map(txt).find((x) => /upload a new version of/i.test(x));
+      const rest = hd ? normName(hd.replace(/^.*?upload a new version of/i, '')) : '';
+      const okTarget = (hd && rest && wants.includes(rest)) || wants.some((w) => (!hd || w.length >= 8) && head.includes('uploadanewversionof' + w));
+      if (head.includes('uploadanewversionof') && !okTarget) {
+        sk('Dialog salah sasaran, ditutup', { dialog: dl().slice(0, 100), dicari: wants }, 'warn');
+        const cb = [...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].filter(vis).find((x) => /^(cancel|batal|close|tutup)\b/i.test(((x.getAttribute('aria-label') || '') + ' ' + txt(x)).trim()));
+        try { if (cb) cb.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (_) {}
+        return { outcome: 'fail', text: 'why:skill-wrong-target ' + where() + ' dialog=' + dl().slice(0, 80) };
+      }
+    }
+    const r = await installSkill0(help, true, true);
+    if (r.outcome === 'skill-ok') r.text = ('versi baru diunggah (' + o.how + '); ' + (r.text || '')).slice(0, 140);
     return r;
   }
 
@@ -1087,7 +1677,7 @@
       let t = 0; try { t = ((document.body && document.body.innerText) || '').length; } catch (_) {}
       return [`vis=${document.visibilityState}`, `fase=${PHASE}`, `comp=${composer() ? 1 : 0}`, `file=${n('input[type="file"]')}`, `stop=${stopBtn() ? 1 : 0}`, `lim=${limitText() ? 1 : 0}`, `path=${location.pathname.slice(0, 22)}`, `len=${t}`, `err=${lastSendErr}`].join(' ');
     };
-    setInterval(() => { try { send({ type: 'hb', s: snap() }); } catch (_) {} }, 10000);
+    setInterval(() => { try { send({ type: 'hb', s: snap(), u: location.href }); } catch (_) {} }, 10000);
     let res = { outcome: 'fail', text: 'why:no-response', deleted: false };
     let pre = '';
     let data = '';
@@ -1134,16 +1724,26 @@
       } else if (mode === 'work') {
         phase('siap');
         lap('siap');
+        setInterval(scanNotices, 2000);
         let upErr = '';
-        if (Array.isArray(help.uploads) && help.uploads.length) { upErr = await attachUploads(help.uploads); lap('unggah'); }
+        if (Array.isArray(help.uploads) && help.uploads.length) {
+          uploadBegin('pasang lampiran');
+          upErr = await attachUploads(help.uploads);
+          uploadEnd(upErr ? 'gagal: ' + upErr : 'terpasang');
+          lap('unggah');
+        }
         const err = upErr ? 'attach-' + upErr : await typeAndSend(help.baitCmd || '', Array.isArray(help.uploads) && help.uploads.length > 0);
         if (!upErr) lap('kirim');
+        if (err) await clearDraftFiles();   // pesan tidak terkirim: lampiran jangan tertinggal di draf
         let gotZip = false;
         if (err) res = limitText() ? { outcome: 'limit', text: limitText() } : { outcome: 'fail', text: `why:${err} ${where()}` };
         else {
           sent = true;
+          logUp('terkirim', { karakter: (help.baitCmd || '').length, lampiran: (help.uploads || []).length });
           res = await watchWork();
+          uploadEnd('sesi selesai');
           lap('kerja');
+          if (/^why:no-start/.test(res.text || '')) sent = false;   // chat tidak pernah terbentuk: aplikasi mengirim ulang tanpa menghitung percobaan tahap
           if (help.expect === 'shiro' && res.outcome !== 'loggedout') {
             const c = await collectZip('shiro');
             cards = c.cards;
@@ -1408,6 +2008,5 @@
     startPasteWatcher();
     if (help.answer) startAnswerWatcher();
   }
-
   main().catch((e) => { send({ type: 'hello', url: location.href, title: 'error: ' + ((e && e.message) || e), challenge: false }); });
 })();

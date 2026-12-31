@@ -72,6 +72,7 @@ import org.mozilla.geckoview.WebExtension;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
 import java.nio.charset.StandardCharsets;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -382,6 +383,7 @@ public class MainActivity extends BridgeActivity {
             GeckoActivity.sNextUploads = ups;
             GeckoActivity.sNextExpect = call.getString("expect", "");
             GeckoActivity.sProjRoot = projRoot();
+            GeckoActivity.sNextProject = call.getString("project", "");
             // mode "continue": kirim Continue / command ke chat akun di sesi tersembunyi (tanpa membuka browser)
             // mode "work"    : (estafet) chat baru, kirim prompt langkah, tunggu sampai selesai / limit. Hasil: teks akhir, salinan parsial, data percakapan
             // mode "dump"    : buka chat (url), ambil data percakapan lewat API internal claude.ai, tanpa mengirim apa pun
@@ -662,6 +664,78 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        // Claudex vid: zip proyek ditulis ulang jadi zip "siap render" (aset asli terpasang di public/) di Download/Claudex/<proyek>/.
+        // Android tidak bisa merender, jadi satu zip untuk dipindah ke PC lebih praktis daripada ribuan file lepas.
+        @PluginMethod
+        public void projExtract(PluginCall call) {
+            Uri uri = null;
+            File plain = null;
+            try {
+                File f = projFile(call.getString("path", ""));
+                if (!f.isFile()) { call.reject("file tidak ada"); return; }
+                if (!f.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) { call.reject("bukan file zip"); return; }
+                String sub = safeFolder(call.getString("folder", ""));
+                String name = safeFolder((sub.isEmpty() ? "" : sub + "__") + f.getName().substring(0, f.getName().length() - 4) + "-siap-render") + ".zip";
+                ArrayList<File> sources = new ArrayList<>();
+                JSArray ja = call.getArray("assets");
+                if (ja != null) for (int i = 0; i < ja.length(); i++) sources.add(projFile(ja.getString(i)));
+                HashMap<String, String> peta = new HashMap<>();
+                try {
+                    JSONObject o = new JSONObject(VidZip.rootText(f, "aset_peta.json"));
+                    for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        peta.put(k, o.optString(k, ""));
+                    }
+                } catch (org.json.JSONException ignored) {
+                    // tanpa peta: tujuan ditentukan dari KEBUTUHAN_ASET / nama / jenis file
+                }
+                String relDir = Environment.DIRECTORY_DOWNLOADS + "/Claudex" + (sub.isEmpty() ? "" : "/" + sub);
+                JSObject r = new JSObject();
+                OutputStream os;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, relDir);
+                    uri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) { call.reject("Tidak bisa membuat file"); return; }
+                    os = getContext().getContentResolver().openOutputStream(uri);
+                    if (os == null) throw new Exception("tidak bisa menulis file");
+                    r.put("where", "Download" + relDir.substring(Environment.DIRECTORY_DOWNLOADS.length()) + "/" + name);
+                    r.put("uri", uri.toString());
+                } else {
+                    File base = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (base == null) { call.reject("Penyimpanan tidak tersedia"); return; }
+                    File dir = new File(base, "Claudex" + (sub.isEmpty() ? "" : "/" + sub));
+                    if (!dir.exists()) dir.mkdirs();
+                    plain = new File(dir, name);
+                    os = new FileOutputStream(plain);
+                    r.put("where", plain.getAbsolutePath());
+                }
+                VidZip.Result z = VidZip.build(f, sources, peta, os);
+                JSArray missed = new JSArray();
+                for (String m : z.missed) missed.put(m);
+                r.put("assets", z.done.size());
+                r.put("assetsMissed", missed);
+                r.put("files", z.files);
+                r.put("skipped", z.skipped);
+                r.put("render", z.render ? "render.bat" : "");
+                r.put("mime", "application/zip");
+                call.resolve(r);
+            } catch (Exception e) {
+                // jangan tinggalkan zip setengah jadi
+                if (uri != null) getContext().getContentResolver().delete(uri, null, null);
+                if (plain != null) plain.delete();
+                call.reject("Ekstrak gagal: " + e.getMessage());
+            }
+        }
+
+        // Android: "buka folder" = buka daftar Download
+        @PluginMethod
+        public void openFolder(PluginCall call) {
+            openDownloads(call);
+        }
+
         // Buka aplikasi pengelola file pada folder Download
         @PluginMethod
         public void openDownloads(PluginCall call) {
@@ -726,6 +800,12 @@ public class MainActivity extends BridgeActivity {
             r.put("partial", GeckoActivity.sWorkPartial);
             r.put("fase", GeckoActivity.sPhase);
             r.put("detik", (SystemClock.uptimeMillis() - GeckoActivity.sDiagUp) / 1000);
+            boolean upOn = GeckoActivity.sCheckRunning && GeckoActivity.sUpStart > 0;
+            long upByte = 0;
+            for (File u : GeckoActivity.sUploadFiles) upByte += u.length();
+            r.put("upOn", upOn);
+            r.put("upDetik", GeckoActivity.uploadMs() / 1000);
+            r.put("upByte", upByte);
             call.resolve(r);
         }
 
@@ -1072,6 +1152,7 @@ public class MainActivity extends BridgeActivity {
 
         private void startCollect(final JSObject res) {
             GeckoActivity.sNextUploads = new ArrayList<String>();
+            GeckoActivity.sNextProject = "";
             GeckoActivity.sNextExpect = curZip;
             GeckoActivity.sProjRoot = root;
             GeckoActivity.runBait(ctx, accountId, res.optString("url", ""), "collect", "", 120000, new CheckCallback() {
@@ -1263,6 +1344,7 @@ public class MainActivity extends BridgeActivity {
             GeckoActivity.sNextUploads = ups;
             GeckoActivity.sNextExpect = nzip;
             GeckoActivity.sProjRoot = root;
+            GeckoActivity.sNextProject = project;
             curId = nid;
             curZip = nzip;
             collectTried = false;
@@ -2648,6 +2730,37 @@ public class MainActivity extends BridgeActivity {
         static volatile ArrayList<String> sNextUploads = new ArrayList<>();
         static volatile String sNextExpect = "";
         static volatile File sProjRoot = null;
+        static volatile String sNextProject = "";
+        // Waktu unggah lampiran tidak dihitung ke batas sesi (paling lama UPLOAD_MAX_MS)
+        private static final long UPLOAD_MAX_MS = 60L * 60L * 1000L;
+        private static volatile long sUpStart = 0;
+        private static volatile long sUpTotal = 0;
+        private static volatile String sLogProject = "";
+
+        private static long uploadMs() {
+            long st = sUpStart;
+            return Math.min(UPLOAD_MAX_MS, sUpTotal + (st > 0 ? SystemClock.uptimeMillis() - st : 0));
+        }
+
+        // Kejadian dari halaman (unggah, kirim, balasan) langsung ditulis ke log proyek supaya terlihat saat masih berjalan
+        private static void projLog(JSONObject msg) {
+            String p = sLogProject;
+            File root = sProjRoot;
+            if (root == null || p.isEmpty() || p.contains("/") || p.contains("..")) return;
+            try {
+                File dir = new File(new File(root, p), "State");
+                if (!dir.isDirectory()) return;
+                JSONObject o = msg.optJSONObject("data");
+                if (o == null) o = new JSONObject();
+                String ev = msg.optString("ev", "");
+                o.put("t", System.currentTimeMillis());
+                o.put("ev", ev.length() > 30 ? ev.substring(0, 30) : ev);
+                try (java.io.FileOutputStream os = new java.io.FileOutputStream(new File(dir, "log.jsonl"), true)) {
+                    os.write((o.toString() + "\n").getBytes("UTF-8"));
+                }
+            } catch (Exception ignored) {
+            }
+        }
         private static volatile ArrayList<File> sUploadFiles = new ArrayList<>();
         private static volatile String sBaitExpect = "";
         private static boolean sBaitSent = false;
@@ -2816,6 +2929,7 @@ public class MainActivity extends BridgeActivity {
             sHelloInfo = "";
             synchronized (sTrail) { sTrail.setLength(0); sCounts.clear(); }
             sPhase = "";
+            sPageUrl = "";
             sPhaseAt = 0;
             sHb = "";
             sHbAt = 0;
@@ -2827,6 +2941,7 @@ public class MainActivity extends BridgeActivity {
         private static final StringBuilder sTrail = new StringBuilder();
         private static final java.util.LinkedHashMap<String, Integer> sCounts = new java.util.LinkedHashMap<>();
         private static volatile String sPhase = "";
+        private static volatile String sPageUrl = "";   // alamat halaman terakhir dari detak jantung
         private static volatile long sPhaseAt = 0;
         private static volatile String sHb = "";
         private static volatile long sHbAt = 0;
@@ -3012,7 +3127,20 @@ public class MainActivity extends BridgeActivity {
                                 String type = msg.optString("type", "pageState");
                                 if (!"hb".equals(type)) sLastMsgAt = SystemClock.uptimeMillis();   // detak jantung bukan kemajuan
                                 count(type);
-                                if ("phase".equals(type)) {
+                                if ("upload".equals(type)) {
+                                    long nowUp = SystemClock.uptimeMillis();
+                                    if (msg.optBoolean("on")) {
+                                        if (sUpStart == 0) sUpStart = nowUp;
+                                    } else if (sUpStart > 0) {
+                                        sUpTotal += nowUp - sUpStart;
+                                        sUpStart = 0;
+                                    }
+                                } else if ("log".equals(type)) {
+                                    if (sCheckAccountId != null) {
+                                        trail(msg.optString("ev", ""));
+                                        projLog(msg);
+                                    }
+                                } else if ("phase".equals(type)) {
                                     sPhase = msg.optString("p", "");
                                     sPhaseAt = SystemClock.uptimeMillis();
                                     trail("f:" + sPhase);
@@ -3021,10 +3149,12 @@ public class MainActivity extends BridgeActivity {
                                     if (sHb.length() > 200) sHb = sHb.substring(0, 200);
                                     sHbAt = SystemClock.uptimeMillis();
                                     sHbN++;
+                                    String pu = msg.optString("u", "");
+                                    if (!pu.isEmpty()) sPageUrl = pu.length() > 300 ? pu.substring(0, 300) : pu;
                                 } else if (!"loginHelp".equals(type) && !"answerCheck".equals(type) && !"getUpload".equals(type) && !"getNote".equals(type) && !"workPartial".equals(type) && !"pageState".equals(type)) {
                                     trail(type);
                                 }
-                                if ("phase".equals(type) || "hb".equals(type)) {
+                                if ("phase".equals(type) || "hb".equals(type) || "upload".equals(type) || "log".equals(type) || "ping".equals(type)) {
                                     // hanya dicatat
                                 } else if ("loginHelp".equals(type)) {
                                     // Email akun untuk isi otomatis di halaman login. Kosong saat pengecekan latar belakang,
@@ -3372,7 +3502,10 @@ public class MainActivity extends BridgeActivity {
                         return;
                     }
                     sCheckRunning = true;
-                    sRunDeadline = System.currentTimeMillis() + timeoutMs + 120000L;
+                    sRunDeadline = System.currentTimeMillis() + timeoutMs + 120000L + UPLOAD_MAX_MS;
+                    sUpStart = 0;
+                    sUpTotal = 0;
+                    sLogProject = sNextProject == null ? "" : sNextProject;
                     killStale();
                     sCancel = false;
                     resetCheck();
@@ -3422,7 +3555,8 @@ public class MainActivity extends BridgeActivity {
                             long now = SystemClock.uptimeMillis();
                             long base = sReadyAt > 0 ? sReadyAt : start;
                             boolean silent = sBaitMode != null && !sBaitMode.isEmpty() && now - Math.max(base, sLastMsgAt) > 240000L;
-                            boolean expired = silent || now - base > timeoutMs || now - start > timeoutMs + 25000L;
+                            long up = uploadMs();
+                            boolean expired = silent || now - base - up > timeoutMs || now - start - up > timeoutMs + 25000L;
                             boolean done;
                             synchronized (GeckoActivity.class) {
                                 done = sBaitDone;
@@ -3457,6 +3591,13 @@ public class MainActivity extends BridgeActivity {
                                     r.put("partial", sWorkPartial);
                                     r.put("timedOut", !sBaitDone);
                                     r.put("sent", sBaitSent);
+                                    // Claudex vid: waktu habis SESUDAH prompt terkirim = chat jangan dibuang, ambil checkpoint / zip-nya
+                                    if (!sBaitDone && "work".equals(sBaitMode) && "shiro".equals(sBaitExpect)
+                                            && ("kerja".equals(sPhase) || "unduh".equals(sPhase))
+                                            && sPageUrl.matches("(?i)^https://claude\\.ai/chat/[0-9a-f-]{36}.*")) {
+                                        r.put("sent", true);
+                                        if (sBaitUrl == null || sBaitUrl.isEmpty()) r.put("url", sPageUrl);
+                                    }
                                     r.put("cards", sBaitCards);
                                     JSArray dls = new JSArray();
                                     for (String[] d : sDownloads) {
@@ -3471,6 +3612,7 @@ public class MainActivity extends BridgeActivity {
                                 }
                                 r.put("diag", buildDiag());
                                 r.put("view", sViewKind);
+                                r.put("upSec", uploadMs() / 1000);
                                 detachHidden();
                                 try {
                                     s.close();

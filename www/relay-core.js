@@ -133,6 +133,87 @@
     return { ok: true, plan: { summary: String(raw.summary || '').trim().slice(0, SUMMARY_MAX), steps } };
   }
 
+  // Nomor dan nama zip mengikuti posisi. Hanya dipakai untuk tahap yang belum punya zip.
+  const renumber = (steps) => steps.map((s, i) => Object.assign({}, s, { id: 's' + (i + 1), zip: stageName(i) }));
+
+  // ---------- Jeda aset (Claudex vid, Windows) ----------
+  // Tahap pertama hanya menulis naskah, narasi, dan daftar kebutuhan aset. Sesudahnya aplikasi berhenti menunggu form aset.
+  function addGateStep(steps) {
+    return renumber([{
+      gate: true,
+      title: 'Naskah, narasi, kebutuhan aset',
+      instructions: 'HANYA siapkan bahan teks sesuai brief: buka ruang kerja (build_project.py init), lalu tulis plan/brief.md, plan/narasi_fishaudio.txt, plan/scenes.json, plan/naskah_<slug>.txt (validasi dengan skrip skill), dan plan/karakter.json (karakter selain narator yang tampil menurut naskah, termasuk binatang). ' +
+        'BACA references/anti-kaku.md sebelum menulis narasi. Jumlah pembicara ikut brief; 2+ pembicara: tiap giliran di narasi diawali `@id:`. Buat juga versi situs Fish Audio (split_fish.py) dan tampilkan kedua file fishaudio_* (present_files). ' +
+        'Buat KEBUTUHAN_ASET_<slug>.txt (make_asset_list.py, pakai --extra untuk model / animasi baru) DI DALAM folder proyek supaya ikut zip. ' +
+        'JANGAN menulis kode topik, pose, kamera, atau scene 3D. Aplikasi akan berhenti setelah tahap ini supaya pemilik proyek membuat suara narasi dan menambahkan aset.',
+    }].concat(steps));
+  }
+  // Disisipkan tepat setelah tahap jeda kalau pemilik proyek mengirim aset
+  function installStep(files, missing, note, roles) {
+    const list = files.map((f) => '- ' + f).join('\n');
+    const miss = (missing || []).length ? '\nAset wajib yang belum dikirim (pakai placeholder, jangan dikarang): ' + missing.join(', ').slice(0, 300) + '.' : '';
+    const nt = String(note || '').trim().slice(0, ASSET_NOTE_MAX);
+    return {
+      title: 'Pasang dan periksa aset',
+      instructions: `Chat ini melampirkan zip tahap sebelumnya dan aset pemilik proyek:\n${list.slice(0, 700)}${miss}\n` +
+        'File .glb / .vrm yang terlampir adalah versi RANGKA SAJA (tulang, morph, hierarki, tekstur kecil; tanpa geometri): pasang dan pindai seperti biasa, jangan dirender; aplikasi menimpanya dengan file asli saat ekstrak. File *.info.txt = model yang tidak diunggah, isinya daftar nama tulang / morph / animasi. ' +
+        'Tahap ini HANYA memasang: taruh tiap file di public/ (model ke public/model/ sesuai peran: narrator1.glb, sidechar1.glb, objek1.glb, dst.), salin narration.mp3 dan narration.srt, sesuaikan timing dan subtitle dengan durasi mp3 dan isi srt. ' +
+        'JANGAN memetakan tulang, mengubah rigMap.ts, atau memeriksa isi model di sini: tahap berikutnya, Scan model (scan_model.py), memindai SETIAP model secara umum dan menulis public/model/rig.json. Jangan membaca file biner utuh, jangan mencoba ulang berkali-kali. Satu chat pendek. ' +
+        'WAJIB tulis aset_peta.json di akar proyek: {"nama file asli": "public/..."} untuk SETIAP aset (untuk *.info.txt pakai nama tanpa .info.txt). Model besar jangan dimasukkan ke zip.' +
+        roleText(roles, files) +
+        (nt ? `\nCatatan pemilik proyek: ${nt}` : ''),
+    };
+  }
+
+  // ---------- Aset besar dibagi per tahap (Claudex vid): model dulu, tiap tahap satu kiriman kecil ----------
+  const ASSET_BATCH_BYTES = 8 * 1024 * 1024;
+  const MODEL_FILE_RE = /\.(glb|gltf|vrm|pmx|fbx)$/i;
+  const MODEL_BIN_RE = /(^|\/)public\/model\/[^/]+\.(glb|gltf|vrm|pmx)$/i;
+  const MODEL_SKIP_NOTE = 'MODEL DAN LAMPIRAN: file public/model/*.glb / .vrm / .pmx sengaja TIDAK ikut zip yang dilampirkan supaya unggahan kecil. Laporan HILANG dari `checkpoint.py resume` untuk file itu diabaikan; jangan kerjakan ulang dan jangan memintanya. Pakai nama tulang / morph / animasi dari plan/aset.md. Model itu sudah dipindai saat dipasang (public/model/rig.json dan plan/scan/): di tahap Scan model cukup periksa laporan itu, jangan tandai --skip hanya karena file modelnya tidak ada. Jangan masukkan file model ke zip tahap.';
+  // Lebih dari MANY_GLB file .glb / .vrm (karakter, kota, latar, apa pun): kirim satu per satu, berapa pun ukurannya.
+  const MANY_GLB = 2;
+  const manyGlb = (names) => names.filter((n) => /\.(glb|vrm)(\.info\.txt)?$/i.test(String(n))).length > MANY_GLB;
+  // Total lampiran per chat paling besar segini. Batas resmi claude.ai 500 MB per file, maksimal 20 file per chat
+  // (tidak ada batas total yang tertulis); total dibatasi 500 MB supaya tiap file pasti di bawah batas per file.
+  const UPLOAD_LIMIT_BYTES = 500 * 1000 * 1000;
+  // Kelompokkan berurutan supaya total tiap kelompok <= room. File yang sendirian melebihi room jadi kelompok sendiri.
+  function packBySize(items, room) {
+    const out = [];
+    let cur = [], used = 0;
+    for (const it of items) {
+      if (cur.length && used + it.size > room) { out.push(cur); cur = []; used = 0; }
+      cur.push(it); used += it.size;
+    }
+    if (cur.length) out.push(cur);
+    return out;
+  }
+  // items = [{ name, size }] -> [[item], [item], ...]. Satu model per tahap; narator lebih dulu, sisanya menurut nama.
+  function assetBatches(items) {
+    const rank = (x) => (/narr?at[oe]r/i.test(String(x.name)) ? 0 : 1);
+    return items.slice().sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name))).map((it) => [it]);
+  }
+  // Tahap pasang untuk satu kiriman. names = isi kiriman ini, all = semua model, k mulai 0.
+  function assetBatchStep(names, all, k, n) {
+    if (LATAR_RE.test(names[0])) return {
+      title: `Pasang model ${k + 1}/${n}`,
+      assetBatch: true,
+      instructions: `HANYA pasang dan pindai model latar kiriman ${k + 1} dari ${n}: ${names[0]}. Semua model pemilik proyek: ${all.join(', ')} (yang lain datang di kiriman lain; jangan diminta, jangan dikarang). ` +
+        'Bila belum ada ruang kerja, buka dengan build_project.py init. Bila narration.mp3 / narration.srt terlampir, salin ke public/. Jangan jalankan scan_model.py untuk file latar. Sertakan hasilnya di zip tahap tanpa menimpa isi kiriman sebelumnya. Jangan masukkan file model ke zip. Satu chat pendek.' +
+        latarText(names),
+    };
+    return {
+      title: `Pasang model ${k + 1}/${n}`,
+      assetBatch: true,
+      instructions: `HANYA pasang dan periksa model kiriman ${k + 1} dari ${n}: ${names.join(', ')}. Semua model pemilik proyek: ${all.join(', ')} (yang lain datang di kiriman lain; jangan diminta, jangan dikarang). ` +
+        'Bila belum ada ruang kerja, buka dengan build_project.py init. Bila narration.mp3 / narration.srt terlampir, salin ke public/. Lampiran lain (naskah, narasi txt, gambar) simpan di folder proyek supaya ikut zip tahap. Pasang model ke public/model/ sesuai perannya (jangan memetakan tulang dengan tangan). Lalu pindai HANYA model ini selagi filenya ada: `python3 scripts/scan_model.py <proyek> --file <nama file hasil pasang>` (di folder skill shirovideo; hasilnya digabung ke public/model/rig.json; lewati untuk .fbx / .pmx). Kalau model ini bukan karakter (kota, ruangan, properti), jangan dipaksa punya rig: cukup catat jenis dan perannya di plan/aset.md. Sertakan public/model/rig.json dan plan/scan/ di zip tahap. TAMBAHKAN catatan pasang ke plan/aset.md dan aset_peta.json {"nama file asli": "public/..."} tanpa menimpa isi kiriman sebelumnya. ' +
+        'Jangan kerjakan tahap skill lain. Jangan masukkan file model ke zip. Satu chat pendek.',
+    };
+  }
+  // Sisipkan tahap-tahap pasang: sesudah tahap jeda (kalau ada), kalau tidak di paling depan.
+  function addAssetBatches(plan, steps) {
+    const at = plan.steps.findIndex((s) => s.gate) + 1;
+    return Object.assign({}, plan, { steps: renumber(plan.steps.slice(0, at).concat(steps, plan.steps.slice(at))) });
+  }
   // Ganti satu tahap dengan beberapa tahap lebih kecil. Total tahap tidak boleh melebihi max. Tahap setelahnya dinomori ulang (zip lama belum ada, jadi aman).
   function applySplit(plan, stepIndex, md, maxSteps) {
     const max = clampSteps(maxSteps || MAX_STEPS);
@@ -141,7 +222,14 @@
     const total = plan.steps.length - 1 + r.plan.steps.length;
     if (total > max) return { ok: false, err: `hasil pecahan membuat total ${total} tahap (maksimal ${max})` };
     const raw = plan.steps.slice(0, stepIndex).concat(r.plan.steps, plan.steps.slice(stepIndex + 1));
-    const steps = raw.map((s, i) => Object.assign({}, s, { id: 's' + (i + 1), zip: stageName(i) }));
+    // Tahap pengganti mewarisi lampiran aset; tanda jeda pindah ke pecahan terakhir
+    const old = plan.steps[stepIndex] || {};
+    const n = r.plan.steps.length;
+    for (let k = 0; k < n; k++) {
+      if (old.assetPaths) raw[stepIndex + k] = Object.assign({}, raw[stepIndex + k], { assetPaths: old.assetPaths.slice() });
+      if (old.gate && k === n - 1) raw[stepIndex + k] = Object.assign({}, raw[stepIndex + k], { gate: true });
+    }
+    const steps = renumber(raw);
     return { ok: true, plan: Object.assign({}, plan, { steps }) };
   }
 
@@ -373,32 +461,60 @@
   const SHIRO_MAX_ATTACH = 10;                 // lampiran sesi pertama (batas claude.ai 20 file)
   const SHIRO_MAX_SESSIONS = 40;               // pengaman: jumlah sesi per proyek
   const SHIRO_RESUME_MSG = 'Lanjutkan proyek dari checkpoint terlampir dengan skill shirovideo. Jangan ulang tahap yang sudah selesai dan jangan tanya ulang brief.';
+  // Tampilan wajib (skill shirovideo v2.37), ikut di setiap prompt Claudex vid
+  const SHIRO_LOOK = 'TAMPILAN VIDEO (wajib, skill shirovideo v2.37): model karakter DAN model latar pixelated (dirender 270x480, diperbesar 4x nearest-neighbour), karakter selalu setengah badan (tidak ada shot full-body), ilustrasi pixel art, subtitle dan judul piksel. Ikuti references/design-spec.md dan gaya-video.md.';
   const SHIRO_AUTO = [
+    SHIRO_LOOK,
     'Pekerjaan ini dijalankan otomatis oleh aplikasi dan tidak ada pengguna yang menjawab pertanyaan.',
     'Jangan mengajukan pertanyaan: ambil asumsi paling masuk akal dan tulis satu baris. Jangan menjelaskan panjang.',
     'HEMAT TOKEN: aktifkan skill caveman (mode caveman) untuk semua teks balasan di chat: singkat, tanpa pembuka, tanpa penutup, tanpa rangkuman ulang. Aturan ini hanya untuk teks chat. Isi file, kode, naskah, narasi, dokumen, nama file, perintah, dan blok `state`/`json` tetap lengkap dan normal.',
     'ATURAN SIMPAN (wajib, limit bisa datang kapan saja): simpan checkpoint SETELAH SETIAP TAHAP selesai, bukan hanya di TITIK SIMPAN. Jangan mulai tahap berikutnya sebelum itu.',
     'Caranya: tandai tahap dengan checkpoint.py done (skill v2.4 otomatis pack; kalau tidak, jalankan checkpoint.py pack sendiri), lalu present_files untuk zip checkpoint dan LANJUT_DI_AKUN_LAIN txt. Satu tahap = satu checkpoint. Tahap yang terpotong limit boleh hilang, tahap yang sudah selesai tidak boleh.',
     'Kerjakan satu tahap kecil per giliran dan jangan menggabung beberapa tahap dalam satu langkah panjang.',
+    'BATAS SESI (wajib): chat ini mengerjakan PALING BANYAK 2 tahap skill (hanya 1 bila tahapnya kode-boards atau kode-illus). Setelah checkpoint tahap terakhir itu ditampilkan (present_files), tulis satu baris `SESI SELESAI` lalu BERHENTI. Jangan lanjut ke tahap berikutnya: chat baru yang melanjutkan dari checkpoint. Pengecualian: tahap terakhir (cek + zip) boleh dituntaskan penuh.',
+    'BACA SEDIKIT: baca SKILL.md hanya bagian Langkah yang dipakai tahap ini (grep/sed), bukan seluruhnya. JANGAN membaca references/examples/naskah_* dan prompt_* utuh; pakai grep atau head -c 3000 pada bagian yang perlu. Tahap `prompt` dan `naskah` setelah gerbang: tandai `checkpoint.py done <proyek> <id> --skip` (naskah sudah dibuat di tahap pertama, prompt tidak dipakai).',
+    'EDIT, JANGAN TULIS ULANG: file template (boards, pixScenes, pixprops, talkSets, overlays) diubah dengan str_replace pada bagian topiknya saja, bukan ditulis ulang penuh. Jangan menjalankan percobaan atau pemeriksaan yang tidak diminta tahap ini.',
+    'HASIL AKHIR: pada tahap terakhir, present_files SATU PER SATU (jangan digabung ke satu zip): zip proyek, KEBUTUHAN_ASET_<slug>.txt, fishaudio_gabung_<slug>.txt, fishaudio_terpisah_<slug>.zip.',
   ].join('\n');
+  const SHIRO_SESSION_MS = 20 * 60 * 1000;   // batas satu chat Claudex vid; sisa pekerjaan diambil dari chat yang sama lalu dilanjutkan di chat baru
 
-  // Jenis file keluaran skill menurut namanya: checkpoint | lanjut | aset | final | ''
+  // ---------- Persetujuan ilustrasi (skill shirovideo v2.36) ----------
+  // Tahap yang memuat `kode-illus` tidak boleh lanjut sebelum pemilik melihat contoh video + gambar dan menyetujuinya.
+  const ILLUS_RE = /^ILUSTRASI_[A-Za-z0-9._-]+\.(mp4|png|jpe?g|webp)$/i;
+  const ILLUS_MIN_VIDEO = 1;
+  const isIllusStep = (step) => !!(step && !step.revision && (step.skillIds || []).includes('kode-illus'));
+  const illusVideos = (names) => (names || []).filter((n) => /\.mp4$/i.test(n)).length;
+  // rev = { note, files:[nama gambar], n } bila pemilik meminta revisi
+  function illusText(rev) {
+    const base = 'CONTOH ILUSTRASI (wajib, mengalahkan larangan render): setelah `kode-illus`, jalankan `node <skill>/scripts/render_illus.mjs <proyek> --out /mnt/user-data/outputs`, lalu present_files SEMUA file ILUSTRASI_* (maksimal 3 video MP4, minimal 1, dan 1 gambar PNG, satu per satu, jangan di-zip) di chat ini juga, sebelum `SESI SELESAI`. Pemilik harus menyetujuinya sebelum tahap berikutnya.';
+    if (!rev) return base;
+    return base + '\nREVISI ILUSTRASI ke-' + rev.n + ': pemilik belum setuju dengan contoh sebelumnya. Kerjakan ulang ilustrasinya (src/pixScenes.ts, src/pixprops.ts) walaupun `kode-illus` sudah [x], render ulang, tampilkan lagi hasilnya, dan kemas ulang zip tahap.'
+      + (rev.note ? '\nPermintaan pemilik: ' + rev.note : '')
+      + (rev.files && rev.files.length ? '\nGambar revisi terlampir (buka dan ikuti): ' + rev.files.join(', ') : '')
+      + (!rev.note && !(rev.files && rev.files.length) ? '\nTidak ada catatan: buat versi yang jelas berbeda dan lebih bagus.' : '');
+  }
+
+  // Jenis file keluaran skill menurut namanya: checkpoint | lanjut | aset | ilus | extra | final | ''
   function classifyOutput(name) {
     const n = String(name || '').split('/').pop();
     if (/^CHECKPOINT_.+\.zip$/i.test(n)) return 'checkpoint';
     if (/^LANJUT_DI_AKUN_LAIN_.+\.txt$/i.test(n)) return 'lanjut';
     if (/^KEBUTUHAN_ASET_.+\.txt$/i.test(n)) return 'aset';
+    if (ILLUS_RE.test(n)) return 'ilus';
+    if (/^(fishaudio_(gabung|terpisah)_.+\.(txt|zip)|naskah_.+\.txt)$/i.test(n)) return 'extra';
     if (/\.zip$/i.test(n)) return 'final';
     return '';
   }
 
   // Dari daftar unduhan satu sesi ([{path,name,size,zip}]): satu file terbaik per jenis. Zip harus berawalan PK, txt tidak boleh.
   function pickOutputs(downloads) {
-    const out = { checkpoint: null, lanjut: null, aset: null, final: null };
+    const out = { checkpoint: null, lanjut: null, aset: null, final: null, extras: [], illus: [] };
     for (const d of Array.isArray(downloads) ? downloads : []) {
       if (!d || !(d.size > 20)) continue;
       const k = classifyOutput(d.name);
       if (!k) continue;
+      if (k === 'ilus') { if (!d.zip) out.illus.push(d); continue; }
+      if (k === 'extra') { if (!!d.zip === /\.zip$/i.test(d.name)) out.extras.push(d); continue; }
       if ((k === 'checkpoint' || k === 'final') !== !!d.zip) continue;
       out[k] = d;   // yang muncul belakangan menang
     }
@@ -443,7 +559,7 @@
     return [
       'Pakai skill shirovideo untuk membuat video berikut.',
       '',
-      b || '(Tidak ada deskripsi tertulis: pakai lampiran sebagai bahan. Kalau lampiran juga tidak cukup untuk menentukan topik, pilih topik "A vs B" yang paling masuk akal dari lampiran.)',
+      b || '(Tidak ada deskripsi tertulis: pakai lampiran sebagai bahan. Kalau lampiran juga tidak cukup untuk menentukan topik, pilih topik yang paling masuk akal dari lampiran.)',
       f.length ? '\nLampiran chat ini: ' + f.join(', ') + '. Periksa isinya sebagai bahan (zip checkpoint = lanjutkan, zip proyek lama = bahan, GLB = subjek, narration.mp3 / narration.srt = narasi final, txt = narasi atau naskah).' : '',
       '',
       SHIRO_AUTO,
@@ -472,6 +588,116 @@
     for (const r of s.rows || []) lines.push(r);
     lines.push('BERIKUTNYA: ' + (s.finished ? 'semua tahap selesai' : (s.next || '?')));
     return lines.join('\n');
+  }
+
+  // ---------- Claudex vid: rencana tetap + checkpoint per tahap skill ----------
+  // Tanpa chat rencana dan tanpa "pecah tahap": satu tahap aplikasi boleh memakan banyak chat,
+  // tiap chat melanjutkan dari checkpoint terakhir. Zip stage_NN.zip hanya dibuat saat tahap tuntas.
+  const SHIRO_IDLE_MAX = 4;   // chat berturut-turut tanpa satu pun tahap skill baru: berhenti
+  // v1.35: kembali ke tahap kecil seperti Claudex Doc. Satu tahap aplikasi = satu chat pendek = satu zip stage_NN.zip kumulatif.
+  // Tiap tahap menyebut persis id tahap skill (checkpoint.py) yang boleh dikerjakan. Checkpoint per tahap skill tetap dipakai
+  // sebagai jaring pengaman kalau jatah habis di tengah tahap aplikasi (chat berikutnya melanjutkan dari checkpoint itu).
+  const SHIRO_BUILD_TITLE = 'Bangun video sampai zip final';   // tahap besar lama (v1.33), dipecah otomatis oleh shiroSplitBuild
+  // v1.36: tahap Scan model. Skill memindai SETIAP model kiriman pemilik (tulang, wajah, morph, tinggi) ke public/model/rig.json
+  // supaya kode topik tidak bergantung pada satu model. Berjalan tepat setelah model terpasang, sebelum sinkron dan kode topik.
+  const SHIRO_SCAN_TITLE = 'Scan model';
+  const SHIRO_SCAN_TEXT = [
+    'Kerjakan HANYA tahap skill ini menurut tabel checkpoint.py: `scan`.',
+    'Model pemilik proyek sudah ada di public/model/ (file asli, versi ringan, atau *.info.txt). Jalankan `python3 scripts/scan_model.py <proyek>` (di folder skill shirovideo). Skrip ini memindai model APA PUN tanpa nama model yang tertanam, lalu menulis public/model/rig.json dan plan/scan/<file>.md.',
+    'Baca plan/scan/*.md. Baris `CHECK` atau `PERINGATAN` = jangan menebak: perbaiki satu tulang dengan `scan_model.py <proyek> --set <file> core.<peran>=<NamaTulang>`, atau tulis terus terang di plan/aset.md bahwa rig tidak bisa dipetakan. Wajah (skill v2.26/v2.31): mode `bones` / `morph` dipakai langsung. Mode `none` pada file yang masih punya geometri: jalankan `python3 scripts/tambah_wajah.py <model.glb>`, pasang hasil `_wajah.glb` ke slot bernama sama, scan ulang, buka foto ekspresinya, dan sertakan foto itu di zip tahap; bila gagal, pakai mulut 2D (dipasang otomatis oleh scan_model.py, periksa plan/scan/<file>.mulut.png). Versi rangka dari aplikasi (asset.extras.claudexRig) tidak punya geometri: jangan jalankan tambah_wajah.py, catat di plan/aset.md dan blok `state` bahwa kedip dan mulut belum ditambahkan. Bone yang kosong diisi otomatis dari template proporsi yang diskalakan ke model itu (cadangan, dicatat di laporan). Jangan mengubah rigMap.ts, faceRig.ts, atau mesin lain.',
+    'Salin ringkasan hasil scan (konvensi nama, keyakinan, mode wajah, rambut dan aksesori ada atau tidak, peringatan) ke plan/aset.md. Tanpa model berrangka: `checkpoint.py done <proyek> scan --skip`.',
+    'Setelah `scan` [x] langsung buat zip tahap sesuai ATURAN TAHAP (sertakan public/model/rig.json dan plan/scan/), lalu BERHENTI.',
+  ].join(' ');
+  // Skill v2.20: tahap kode-director (public/director.json: lelucon visual + gerak), dicek check_motion.py
+  const SHIRO_DIRECTOR_TITLE = 'Gerak dan lelucon (director)';
+  const SHIRO_DIRECTOR_TEXT = [
+    'Kerjakan HANYA tahap skill ini menurut tabel checkpoint.py: `kode-director`.',
+    'Baca references/anti-kaku.md, lalu tulis public/director.json sesuai format di situ.',
+    'check_motion.py butuh public/captions.json dan public/timing.json. Kalau narration.srt ASLI pemilik ada di public/, jalankan `node scripts/timing.mjs --force` dan JANGAN memakai `sync --preview` (menimpa srt asli). Kalau belum ada, jalankan `build_project.py sync --project <proyek> --preview`.',
+    'Perbaiki director.json sampai `python3 scripts/check_motion.py <proyek>` OK, lalu `checkpoint.py done <proyek> kode-director`. Bila id itu tidak ada di tabel (checkpoint lama), tetap kerjakan tanpa `done`.',
+    'Setelah selesai langsung buat zip tahap sesuai ATURAN TAHAP, lalu BERHENTI.',
+  ].join(' ');
+  const SHIRO_GROUPS = [
+    { title: SHIRO_SCAN_TITLE, ids: ['scan'], scan: true },
+    { title: 'Sinkron dan papan', ids: ['sync', 'kode-boards'], pre: true },
+    { title: 'Ilustrasi', ids: ['kode-illus'] },
+    { title: 'Overlay dan timing', ids: ['kode-overlays', 'kode-timing'] },
+    { title: SHIRO_DIRECTOR_TITLE, ids: ['kode-director'], director: true },
+    { title: 'Cek dan zip final', ids: ['cek', 'aset', 'zip'], last: true },
+  ];
+  const shiroBuildStep = () => ({
+    title: SHIRO_BUILD_TITLE,
+    instructions: 'Kerjakan SEMUA tahap skill yang masih [ ] di tabel checkpoint.py, berurutan, satu per satu, sampai zip final. Jangan membuat rencana baru dan jangan memecah tahap. Kalau jatah habis di tengah, chat berikutnya melanjutkan dari checkpoint.',
+  });
+  function shiroGroupSteps() {
+    return SHIRO_GROUPS.map((g) => {
+      const ids = g.ids.map((x) => '`' + x + '`').join(', ');
+      if (g.scan) return { title: g.title, skillIds: g.ids.slice(), instructions: SHIRO_SCAN_TEXT };
+      if (g.director) return { title: g.title, skillIds: g.ids.slice(), instructions: SHIRO_DIRECTOR_TEXT };
+      return {
+        title: g.title,
+        skillIds: g.ids.slice(),
+        instructions: [
+          `Kerjakan HANYA tahap skill ini menurut tabel checkpoint.py, berurutan, satu per satu: ${ids}.`,
+          'Id yang sudah [x] dilewati. Id yang tidak ada di tabel diabaikan. Jangan mengerjakan tahap skill lain: chat lain mengerjakan tahap berikutnya.',
+          g.pre ? 'Sebelum menulis kode, jalankan `python3 scripts/facing.py <proyek>` dan `python3 scripts/theme.py <proyek>` (SKILL.md "Wajib setiap video"); baris `CHECK` jangan ditebak.' : '',
+          g.pre ? 'Tahap `sync`: kalau narration.srt asli sudah ada di public/, jangan pakai `--preview` (menimpa srt asli).' : '',
+          g.ids.some((x) => /^kode-/.test(x)) ? 'Sebelum menulis kode, baca references/anti-kaku.md (bust bergantian, dunia piksel bergerak, TalkShot / PixelWorld), references/gaya-video.md (termasuk "Cara memakai di kode"), references/background.md, dan bagian SKILL.md "Wajah berkedip dan berekspresi". Karakter yang bicara wajib ada di frame. Kalau public/env/latar.json ada, shot percakapan memakai <TalkShot set="latar" /> (references/latar.md).' : '',
+          g.pre ? 'Lebih dulu, tahap `prompt` dan `naskah` yang masih [ ] ditandai `checkpoint.py done <proyek> <id> --skip` (tanpa menulis apa pun).' : '',
+          g.last ? 'Ini tahap terakhir: jalankan `check_cues.py` dan `check_motion.py` (keduanya harus OK), pastikan KEBUTUHAN_ASET ada, lalu kemas zip final sesuai ATURAN TAHAP.' : 'Setelah semua id di atas [x] (atau tidak ada pekerjaan), langsung buat zip tahap sesuai ATURAN TAHAP, lalu BERHENTI.',
+          'Baca hanya bagian SKILL.md yang dipakai. Ubah file template dengan str_replace pada bagian topik saja, jangan tulis ulang penuh. Jangan membaca references/examples/naskah_* atau prompt_* utuh.',
+        ].filter(Boolean).join(' '),
+      };
+    });
+  }
+  function shiroPlan(gate) {
+    const steps = shiroGroupSteps();
+    return { summary: 'Video explainer dengan skill shirovideo. Progres dicatat skill di plan/progress.json.', steps: gate ? addGateStep(steps) : renumber(steps) };
+  }
+  // Rencana v1.33 (satu tahap besar di ujung) -> tahap kecil. Hanya kalau tahap besar itu terakhir dan belum selesai. null = tidak ada yang diubah.
+  // Id tahap besar dipakai tahap kecil pertama, jadi checkpoint yang sudah ada tetap menempel. Lampiran kecil (mp3/srt) pindah ke tahap terakhir.
+  function shiroSplitBuild(plan, state) {
+    if (!plan || !Array.isArray(plan.steps)) return null;
+    const i = plan.steps.findIndex((s) => s && s.title === SHIRO_BUILD_TITLE && !s.revision);
+    if (i < 0 || i !== plan.steps.length - 1) return null;
+    if (((state || {})[plan.steps[i].id] || {}).status === 'done') return null;
+    const carry = plan.steps[i].assetPaths;
+    const groups = shiroGroupSteps();
+    if (Array.isArray(carry) && carry.length) groups[groups.length - 1].assetPaths = carry.slice();
+    return Object.assign({}, plan, { steps: renumber(plan.steps.slice(0, i).concat(groups)) });
+  }
+  // Proyek v1.35 yang belum punya tahap Scan model: sisipkan tepat sebelum tahap sinkron, hanya bila sinkron belum selesai.
+  // null = tidak ada yang diubah (sudah ada, atau terlalu jauh: skill menandai `scan` sebagai skip di proyek lama).
+  function shiroAddScan(plan, state) {
+    if (!plan || !Array.isArray(plan.steps)) return null;
+    if (plan.steps.some((s) => s && (s.skillIds || []).includes('scan'))) return null;
+    const i = plan.steps.findIndex((s) => s && (s.skillIds || []).includes('sync'));
+    if (i < 0 || ((state || {})[plan.steps[i].id] || {}).status === 'done') return null;
+    const g = SHIRO_GROUPS[0];
+    const step = { title: g.title, skillIds: g.ids.slice(), instructions: SHIRO_SCAN_TEXT };
+    return Object.assign({}, plan, { steps: renumber(plan.steps.slice(0, i).concat([step], plan.steps.slice(i))) });
+  }
+  // Proyek lama tanpa tahap director: sisipkan tepat sebelum tahap cek, hanya bila cek belum selesai. null = tidak ada yang diubah.
+  function shiroAddDirector(plan, state) {
+    if (!plan || !Array.isArray(plan.steps)) return null;
+    if (plan.steps.some((s) => s && (s.skillIds || []).includes('kode-director'))) return null;
+    const i = plan.steps.findIndex((s) => s && (s.skillIds || []).includes('cek'));
+    if (i < 0 || ((state || {})[plan.steps[i].id] || {}).status === 'done') return null;
+    const step = { title: SHIRO_DIRECTOR_TITLE, skillIds: ['kode-director'], instructions: SHIRO_DIRECTOR_TEXT };
+    return Object.assign({}, plan, { steps: renumber(plan.steps.slice(0, i).concat([step], plan.steps.slice(i))) });
+  }
+  // Proyek lama (rencana banyak tahap / hasil pecahan): tahap yang sudah selesai dipertahankan, sisanya diringkas.
+  function shiroUpgrade(plan, state) {
+    let i = 0;
+    while (i < plan.steps.length && (state[plan.steps[i].id] || {}).status === 'done') i++;
+    const rest = plan.steps.slice(i);
+    if (!rest.length || rest.some((s) => s.revision)) return null;
+    const steps = plan.steps.slice(0, i);
+    if (rest.some((s) => s.gate)) steps.push(addGateStep([])[0]);
+    const a = rest.find((s) => s.assetPaths);
+    if (a) steps.push(Object.assign(installStep(a.assetPaths.map((p) => p.split('/').pop())), { assetPaths: a.assetPaths.slice() }));
+    steps.push(shiroBuildStep());
+    return Object.assign({}, plan, { steps: renumber(steps) });
   }
 
   // ---------- Jenis proyek: Claudex (id 'default': gratis, tanpa skill, selalu ada batas), Claudex S (id 's': premium, estafet yang sama tanpa batas + mode hemat token), Claudex Doc (laporan akademik, skill laporan-akademik) dan Claudex vid (id 'shiro': video, skill shirovideo) ----------
@@ -523,7 +749,7 @@
         'Membuat video penjelasan singkat dengan resolusi 9:16 menggunakan model 3D, Subtitle, dan SFX. Diperlukan perangkat komputer untuk merender video.',
       ].join('\n'),
       hint: 'Tulis deskripsi video di kolom chat (topik "A vs B", sudut pandang, permintaan khusus). Lampirkan zip aset, mp3, srt, atau checkpoint lewat Input file.',
-      attach: /\.(zip|docx?|mp3|srt|glb|png|jpe?g|webp)$/i, attachMax: 10,
+      attach: /\.(zip|docx?|mp3|srt|glb|vrm|png|jpe?g|webp)$/i, attachMax: 10,
     },
   };
   const typeInfo = (t) => TYPES[t] || null;
@@ -543,7 +769,10 @@
   const SHIRO_RULES = [
     'ATURAN JENIS SHIRO (video explainer):',
     '- Semua pekerjaan memakai skill shirovideo (cari foldernya: `ls -d /mnt/skills/*/shirovideo`). Baca SKILL.md-nya dulu dan ikuti Aturan keras-nya.',
-    '- GLB Dona dan hypercar SUDAH ada di dalam skill (assets/bundled-models). Jangan diminta, jangan dicari, jangan dibuat ulang.',
+    '- Model: narator (narrator1) WAJIB di tiap proyek. Karakter lain (sidechar) dan benda 3D (objek) hanya bila naskah butuh. Label tiap model SELALU peran dulu baru nama ("Narator Anby", bukan "Anby (narator)"); tanpa nama cukup tulis perannya. Ikuti skema plan/karakter.json dan "bentuk" / "narator_bentuk" persis seperti ditulis di SKILL.md skill shirovideo (versi skema bisa berubah; SKILL.md yang berlaku, bukan aturan ini).',
+    '- ' + SHIRO_LOOK,
+    '- Nama model di daftar aset: ambil dari brief atau nama file lampiran. Dilarang mengarang nama orang (mis. Vera, Bimo). Narator tanpa nama = "Narator". Karakter pendukung tanpa nama = sebut perannya di naskah (mis. "Kasir burger"). Benda atau binatang = nama bendanya.',
+    '- Gaya, gerak, dan jumlah pembicara mengikuti references/anti-kaku.md (mengalahkan design-spec.md); wajib dibaca sebelum menulis narasi atau kode, walau aturan hemat baca berlaku.',
     '- Sandbox tidak punya jaringan: jangan mengunduh aset, jangan `npm install`, jangan merender video, jangan menjalankan `tsc`. Video dirender pemilik proyek di laptopnya.',
     '- Mesin skill (mocap, rig, wajah, lip-sync, toon, PixelStage, subtitle, audio) tidak boleh diubah. Narasi video selalu bahasa Inggris.',
   ].join('\n');
@@ -589,7 +818,7 @@
       '- Tahap pertama membaca lampiran dan permintaan, lalu mengerjakan bagian awal. Tahap terakhir memastikan semua hasil akhir lengkap di folder kerja dan menulis CATATAN.md berisi ringkasan perubahan.',
       '- Jangan memakai skill. Jangan merencanakan nama zip, aplikasi yang menentukan.',
     ] : o.type === 'shiro' ? [
-      `- Maksimal ${max} tahap. Susun dari tahap skill (checkpoint.py): jalur B = proyek, brief, scenes, narasi, validasi, naskah, prompt, sync, kode-poses, kode-cameras, kode-scenes3d, kode-props, kode-boards, kode-illus, kode-overlays, kode-timing, kode-subjek, cek, aset, zip. Jalur A (horse-vs-hypercar atau perbarui video itu) jauh lebih pendek: baca tabel tahap Jalur A di skill.`,
+      `- Maksimal ${max} tahap. Susun dari tahap skill (checkpoint.py): proyek, brief, scenes, narasi, validasi, naskah, prompt, scan, sync, kode-boards, kode-illus, kode-overlays, kode-timing, kode-director, cek, aset, zip.`,
       '- Kelompokkan tahap skill yang berdekatan supaya muat dalam batas, tetapi tiap tahap tetap kecil (cukup satu chat pendek). Di "instructions" tulis persis id tahap skill yang dicakup, mis. "id skill: scenes, narasi, validasi".',
       '- Tahap pertama membuka ruang kerja (build_project.py init) dan menyimpan brief + asumsi di plan/brief.md. Tahap terakhir mencakup cek, aset, dan zip.',
       '- Jangan merencanakan render, tsc, atau unduhan aset. Jangan merencanakan nama zip, aplikasi yang menentukan.',
@@ -633,6 +862,7 @@
       'Syarat rencana:',
       ...syarat,
       o.hint ? '\n' + o.hint : '',
+      o.gate ? '- Tahap pertama (brief, naskah, narasi, kebutuhan aset) sudah dibuat aplikasi. JANGAN merencanakannya; rencana dimulai dari pekerjaan sesudah aset diterima.' : '',
     ].filter((x) => x !== '').join('\n');
   }
 
@@ -653,7 +883,61 @@
     ];
   }
 
-  function typedStageRules(t, zip, prevZip, last, brief) {
+  // ---------- Revisi: tahap tambahan di ujung rencana proyek yang sudah selesai ----------
+  // Tahap revisi melampirkan zip hasil akhir sebelumnya, mengerjakan permintaan revisi, lalu menghasilkan zip hasil akhir yang baru (stage_NN.zip berikutnya).
+  // Hanya jenis s (Claudex S), doc (Claudex Doc), dan shiro (Claudex vid). Claudex gratis dan proyek lama tanpa jenis tidak punya revisi.
+  const REVISION_MAX = 1800;   // panjang maksimal teks revisi (instructions tahap dibatasi 2500 karakter)
+  const canRevise = (t) => t === 's' || t === 'doc' || t === 'shiro';
+  function revisionStep(type, index, text, n) {
+    const t = String(text || '').trim().slice(0, REVISION_MAX);
+    return {
+      id: 's' + (index + 1),
+      title: `Revisi ${n}`,
+      instructions: `REVISI dari pemilik proyek (kerjakan semua poin, ini prioritas utama; yang tidak disebut jangan diubah):\n${t}`,
+      zip: stageName(index),
+      revision: true,
+    };
+  }
+  function revisionStageRules(t, zip, prevZip, brief) {
+    if (t === 'doc') {
+      const fin = isFormatBrief(brief) ? '<nama lampiran>-format.docx' : 'laporan.docx';
+      return [
+        'ATURAN TAHAP (wajib, jenis Doc, REVISI):',
+        '- Ini REVISI laporan yang sudah jadi, bukan laporan baru. Ruang kerja: /home/claude/laporan.',
+        `- Lampiran chat ini: \`${prevZip}\` = hasil akhir sebelumnya (hanya berisi file .docx; isi.json dan file kerja lain TIDAK ada). Ekstrak zip itu, lalu ubah file .docx-nya langsung dengan python-docx atau skrip skill (rapikan_docx.py, sesuaikan_format.py). Jangan menulis ulang dari nol dan jangan mengubah bagian yang tidak diminta.`,
+        '- Baca SKILL.md skill laporan-akademik untuk cara mengedit .docx yang sudah ada. Referensi baru hanya yang benar-benar dilihat di chat ini; jangan mengarang. Sitasi dan daftar pustaka tetap konsisten setelah revisi.',
+        `- Nama file di dalam zip tetap sama persis dengan file di lampiran (\`${fin}\`). Jangan ganti nama dan jangan membuat file .docx kedua.`,
+        '- Setelah mengubah: periksa dengan `baca_format.py` (bila ada) bahwa font, ukuran, dan margin masih sesuai brief, dan perbaiki semua `GAGAL`.',
+        ...docZipRules(zip, true, fin),
+        '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): perubahan yang diterapkan, poin revisi yang tidak bisa dipenuhi, asumsi.',
+      ].join('\n');
+    }
+    if (t === 'shiro') {
+      return [
+        'ATURAN TAHAP (wajib, jenis Shiro, REVISI):',
+        '- Ini REVISI video yang sudah jadi, bukan video baru. Ruang kerja: /home/claude/work/<slug>, slug = nama proyek dalam huruf kecil. Skill ada di folder skill shirovideo (<skill>).',
+        `- Lampiran chat ini: \`${prevZip}\` = zip hasil akhir sebelumnya. Ekstrak. Kalau di dalamnya ada checkpoint, pulihkan dengan \`python3 <skill>/scripts/checkpoint.py resume ${prevZip} --out /home/claude/work\`; kalau tidak, ekstrak langsung ke /home/claude/work. Baca plan/brief.md supaya brief tidak ditanya ulang.`,
+        '- Ubah HANYA file yang berkaitan dengan permintaan revisi (naskah, narasi, scenes, kode scene/pose/kamera/overlay, dsb.). Jangan mengubah mesin skill dan jangan membuat ulang dari nol. Narasi tetap bahasa Inggris. Kalau narasi atau scene berubah, perbarui file turunannya (timing, subtitle, prompt, public/director.json, fishaudio) supaya tetap sinkron, dan `check_motion.py` harus OK.',
+        '- Tidak ada render, tidak ada npm install, tidak ada tsc.',
+        `- Setelah selesai: perbarui KEBUTUHAN_ASET_<slug>.txt (make_asset_list.py) di dalam folder proyek, lalu kemas zip final: \`python3 <skill>/scripts/build_project.py zip --project <proyek> --zip /mnt/user-data/outputs/${zip}\`.`,
+        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan CHECKPOINT_*.zip atau file lain dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
+        '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): perubahan yang diterapkan, poin revisi yang tidak bisa dipenuhi, asumsi.',
+      ].join('\n');
+    }
+    return [
+      'ATURAN TAHAP (wajib, jenis Claudex S, REVISI):',
+      '- Ini REVISI hasil yang sudah jadi, bukan proyek baru. Ruang kerja: /home/claude/kerja.',
+      `- Lampiran chat ini: \`${prevZip}\` = hasil akhir sebelumnya (isi folder kerja). Ekstrak ke /home/claude, ubah HANYA yang diminta di TUGAS. File lain, format, dan nama file tetap seperti semula.`,
+      '- Kerjakan semua poin revisi. Poin yang tidak bisa dipenuhi disebut di blok `state`.',
+      '- Tambahkan bagian \"Revisi\" di CATATAN.md (ringkas: apa yang diubah). Isi lama CATATAN.md jangan dihapus.',
+      `- Hasil akhir tahap ini = SATU file zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, berisi SELURUH folder kerja (kumulatif) dengan folder itu di akar zip. Contoh: \`cd /home/claude && zip -r /mnt/user-data/outputs/${zip} kerja\`.`,
+      '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menulis zip lain. Zip harus di bawah 25 MB.',
+      '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): perubahan yang diterapkan, poin yang tidak bisa dipenuhi.',
+    ].join('\n');
+  }
+
+  function typedStageRules(t, zip, prevZip, last, brief, rev) {
+    if (rev && prevZip) return revisionStageRules(t, zip, prevZip, brief);
     if (t === 'doc' && isFormatBrief(brief)) {
       return [
         'ATURAN TAHAP (wajib, jenis Doc, mode format):',
@@ -690,14 +974,14 @@
         'ATURAN TAHAP (wajib, jenis Shiro):',
         '- Ruang kerja: /home/claude/work/<slug>, slug = nama proyek dalam huruf kecil. Skill ada di folder skill shirovideo (selanjutnya <skill>).',
         prevZip
-          ? `- Lampiran chat ini: \`${prevZip}\` = checkpoint proyek sampai tahap sebelumnya. Pulihkan dengan \`python3 <skill>/scripts/checkpoint.py resume ${prevZip} --out /home/claude/work\` (memverifikasi dan memulihkan GLB Dona). Lanjutkan dari situ: jangan ulang tahap yang sudah [x], jangan tanya ulang brief (baca plan/brief.md).`
+          ? `- Lampiran chat ini: \`${prevZip}\` = checkpoint proyek terakhir. Pulihkan dengan \`python3 <skill>/scripts/checkpoint.py resume ${prevZip} --out /home/claude/work\` (memverifikasi isi). Lanjutkan dari situ: jangan ulang tahap yang sudah [x], jangan tanya ulang brief (baca plan/brief.md).`
           : '- Ini tahap pertama: mulai dengan `build_project.py init` (jalur A atau B sesuai skill), simpan brief dan asumsi di plan/brief.md. Lampiran dari pemilik proyek (zip aset, mp3, srt, GLB, checkpoint) = bahan; periksa isinya sesuai Langkah 0 skill. Lampiran checkpoint = pulihkan dengan `checkpoint.py resume`.',
-        '- Tiap tahap skill yang selesai: `python3 <skill>/scripts/checkpoint.py done <proyek> <id> --no-pack` (jangan pack otomatis, aplikasi yang mengatur zip).',
+        '- WAJIB tiap SATU tahap skill selesai: `python3 <skill>/scripts/checkpoint.py done <proyek> <id>` (otomatis membuat CHECKPOINT_*.zip dan LANJUT_DI_AKUN_LAIN_*.txt), lalu LANGSUNG present_files kedua file itu sebelum mulai tahap berikutnya. Limit bisa datang kapan saja; yang belum ditampilkan hilang.',
         last
           ? `- Tahap terakhir: buat KEBUTUHAN_ASET_<slug>.txt (make_asset_list.py) langsung ke dalam folder proyek, lalu kemas zip final: \`python3 <skill>/scripts/build_project.py zip --project <proyek> --zip /mnt/user-data/outputs/${zip}\`.`
           : `- Hasil akhir tahap ini = SATU zip bernama persis \`${zip}\` di /mnt/user-data/outputs/, dibuat dengan \`python3 <skill>/scripts/checkpoint.py pack <proyek> --out /mnt/user-data/outputs/${zip}\`.`,
-        '- Setelah zip jadi, tampilkan HANYA zip itu (present_files). Jangan menampilkan CHECKPOINT_*.zip, LANJUT_DI_AKUN_LAIN_*.txt, atau file lain, dan jangan menulis zip lain. Zip harus di bawah 25 MB.',
-        '- Kerjakan hanya tahap ini. Tidak ada render, tidak ada npm install, tidak ada tsc.',
+        `- Setelah SEMUA tugas tahap ini tuntas (bukan sebelumnya), buat dan tampilkan \`${zip}\` (present_files). Zip harus di bawah 25 MB.`,
+        '- Kerjakan hanya tugas tahap ini. Tidak ada render, tidak ada npm install, tidak ada tsc.',
         '- Akhiri jawaban dengan satu blok kode berbahasa `state` (maksimal 8 baris): keputusan penting dan hal yang perlu diketahui tahap berikutnya.',
       ].join('\n');
     }
@@ -749,7 +1033,7 @@
       '',
       typedAuto(o.type, o.saver),
       '',
-      typedStageRules(o.type, step.zip, prevZip, index === plan.steps.length - 1, brief),
+      typedStageRules(o.type, step.zip, prevZip, index === plan.steps.length - 1, brief, !!step.revision),
       hint ? '\n' + hint : '',
     ].filter((x) => x !== '').join('\n');
   }
@@ -851,15 +1135,60 @@
 
   // ---------- Pasang skill ke akun ----------
   // "shirovideo-v2.4.skill" -> "shirovideo" (nama skill = nama file tanpa akhiran versi dan ekstensi)
+  // v2.10: pemisah versi boleh "v2.9", "v.2.9", "v2_9", "v2-9", "_2.9". Awalan "v" atau pemisah wajib ada, jadi "app2" tetap bernama "app2".
+  // Akhiran "_skill" dibuang bila ada nomor versi ("shirovideo_skill_v2_9.skill" -> "shirovideo").
+  const VER_TAIL_RE = /^(.*?)(?:[-_ .]*v\.?[-_ ]*|[-_ ]+)(\d+(?:[._-]\d+)*)$/i;
+  const stripExt = (name) => String(name || '').split(/[\\/]/).pop().replace(/\.(skill|zip|md)$/i, '');
   function skillNameFromFile(name) {
-    const n = String(name || '').split('/').pop().replace(/\.(skill|zip|md)$/i, '').replace(/[-_ ]?v?\d+(\.\d+)*$/i, '');
-    return n.toLowerCase();
+    const n = stripExt(name);
+    const m = VER_TAIL_RE.exec(n);
+    if (!m) return n.toLowerCase();
+    return m[1].replace(/[-_ ]skill$/i, '').toLowerCase() || n.toLowerCase();
   }
   // "laporan-akademik-v2.2.zip" -> "2.2" ('' kalau nama file tidak memuat versi)
   function skillVersionFromFile(name) {
-    const n = String(name || '').split('/').pop().replace(/\.(skill|zip|md)$/i, '');
-    const m = /[-_ ]?v?(\d+(?:\.\d+)*)$/i.exec(n);
-    return m ? m[1] : '';
+    const m = VER_TAIL_RE.exec(stripExt(name));
+    return m ? m[2].replace(/[_-]/g, '.') : '';
+  }
+  // Versi SEBENARNYA dari isi file skill: entri VERSION di akar zip (atau satu folder di bawahnya). '' kalau tidak ada / bukan angka / bukan zip.
+  // Nama file bisa menyesatkan (mis. server mengirim "shirovideo-v2.skill" padahal isinya 2.16), jadi isi file menang.
+  async function skillVersionFromBytes(u8) {
+    try {
+      const ent = zipEntries(u8).filter((e) => /^(?:[^\/]+\/)?VERSION$/.test(e.name)).sort((a, b) => a.name.length - b.name.length)[0];
+      if (!ent) return '';
+      const t = new TextDecoder('utf-8').decode(await zipRead(u8, ent)).trim();
+      return /^\d+(?:\.\d+)*$/.test(t) ? t : '';
+    } catch (_) { return ''; }
+  }
+  // Metadata dari frontmatter SKILL.md: { name, version }. Nama ini yang tampil sebagai judul skill di claude.ai, jadi ia yang dicari
+  // aplikasi (nama file bisa beda total, mis. "paket-1.zip"). Sumber: SKILL.md di akar zip atau satu folder di bawahnya; kalau bukan zip
+  // (mis. file .md polos), isi file dibaca sebagai teks. { name:'', version:'' } kalau tidak terbaca.
+  function parseSkillFrontmatter(text) {
+    const out = { name: '', version: '' };
+    const m = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(String(text || ''));
+    if (!m) return out;
+    const unq = (v) => String(v || '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+    for (const line of m[1].split(/\r?\n/)) {
+      const kv = /^(\s*)(name|version)\s*:\s*(.*)$/i.exec(line);   // version boleh di bawah "metadata:" (diindentasi)
+      if (!kv) continue;
+      const k = kv[2].toLowerCase(), v = unq(kv[3]);
+      if (k === 'name' && !kv[1] && v) out.name = v.slice(0, 80);
+      if (k === 'version' && /^\d+(?:\.\d+)*$/.test(v) && !out.version) out.version = v;
+    }
+    return out;
+  }
+  async function skillMetaFromBytes(u8) {
+    const none = { name: '', version: '' };
+    try {
+      if (!u8 || !u8.length) return none;
+      const ents = zipEntries(u8);
+      if (ents.length) {
+        const ent = ents.filter((e) => /^(?:[^\/]+\/)?SKILL\.md$/i.test(e.name)).sort((a, b) => a.name.length - b.name.length)[0];
+        if (!ent) return none;
+        return parseSkillFrontmatter(new TextDecoder('utf-8').decode(await zipRead(u8, ent)));
+      }
+      return parseSkillFrontmatter(new TextDecoder('utf-8').decode(u8.subarray(0, 8192)));
+    } catch (_) { return none; }
   }
   // Bandingkan versi "2.10" vs "2.9": 1 kalau a lebih tinggi, -1 kalau lebih rendah, 0 sama. null kalau salah satu kosong.
   function cmpVersion(a, b) {
@@ -871,6 +1200,20 @@
     }
     return 0;
   }
+  // Putuskan tindakan untuk satu akun dari catatan pemasangan (rec = { file, ver, accounts, accVer }) dan versi file baru.
+  //  install = belum pernah tercatat di akun ini (pertama kali, atau aplikasi tidak punya catatan): pasang, atau update bila claude.ai sudah punya skill itu
+  //  update  = versi file lebih tinggi dari yang tercatat di akun ini: unggah versi baru
+  //  skip    = versi file sama / lebih rendah / tidak terbaca: batalkan untuk akun ini
+  function skillDecide(rec, accName, fileVer) {
+    const known = !!(rec && Array.isArray(rec.accounts) && rec.accounts.includes(accName));
+    if (!known) return { act: 'install', why: '' };
+    const have = ((rec.accVer || {})[accName]) || '';
+    if (!fileVer) return { act: 'skip', why: 'nama file tidak memuat nomor versi (contoh: nama_v2.10.skill)' };
+    if (!have) return { act: 'update', why: '' };
+    const c = cmpVersion(fileVer, have);
+    if (c > 0) return { act: 'update', why: '' };
+    return { act: 'skip', why: c === 0 ? `versi ${fileVer} sama dengan yang terpasang` : `versi ${fileVer} lebih lama dari yang terpasang (v${have})` };
+  }
   // Hasil G.bait mode "skill" -> { kind: ok|has|loggedout|busy|fail, label, detail, retryUrl }
   // retryUrl = tombol unggah tidak ditemukan di halaman ini, coba alamat Skills yang lain.
   function skillVerdict(res) {
@@ -881,6 +1224,7 @@
     const tx = String(r.text || '');
     if (st === 'skill-ok') return { kind: 'ok', label: 'terpasang', detail: tx.slice(0, 100), retryUrl: false };
     if (st === 'skill-has') return { kind: 'has', label: 'sudah ada', detail: '', retryUrl: false };
+    if (st === 'skill-unsure') return { kind: 'unsure', label: 'belum pasti', detail: tx.replace(/^why:/, '').slice(0, 140), retryUrl: false };
     if (st === 'loggedout') return { kind: 'loggedout', label: 'belum login', detail: '', retryUrl: false };
     return { kind: 'fail', label: 'gagal', detail: tx.replace(/^why:/, '').slice(0, 140), retryUrl: /why:skill-no-upload/.test(tx) };
   }
@@ -893,7 +1237,8 @@
   // Tulis ulang zip: hanya entri yang lolos pick(nama) yang dipertahankan, namanya diratakan ke akar zip (tanpa folder).
   // Entri disalin mentah (tanpa dekompresi). Mengembalikan null bila tidak ada entri yang cocok, zip tidak terbaca (zip64, rusak),
   // atau zip sudah berisi persis entri itu di akar: pemanggil memakai zip asli. Hasil: { data, kept: [nama baru], dropped: [nama] }.
-  function slimZip(u8, pick) {
+  // keepPaths = true: jalur folder dipertahankan (hanya menyaring isi). null = tidak ada yang berubah.
+  function slimZip(u8, pick, keepPaths) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let e = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) { if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; } }
@@ -915,15 +1260,16 @@
     const keep = ents.filter((x) => !/\/$/.test(x.name) && pick(x.name));
     if (!keep.length) return null;
     // Satu nama dasar hanya sekali (dua laporan.docx di folder berbeda: yang terakhir di zip dipakai)
+    const base = (n) => (keepPaths ? n : n.split('/').pop());
     const byBase = new Map();
-    for (const x of keep) byBase.set(x.name.split('/').pop(), x);
+    for (const x of keep) byBase.set(base(x.name), x);
     const fin = Array.from(byBase.values());
-    if (fin.length === ents.length && fin.every((x) => x.name.indexOf('/') < 0)) return null;   // sudah bersih
+    if (fin.length === ents.length && (keepPaths || fin.every((x) => x.name.indexOf('/') < 0))) return null;   // sudah bersih
     const parts = [];
     const cds = [];
     let w = 0;
     for (const x of fin) {
-      const nb = enc.encode(x.name.split('/').pop());
+      const nb = enc.encode(base(x.name));
       if (dv.getUint32(x.off, true) !== 0x04034b50) return null;
       const lnl = dv.getUint16(x.off + 26, true), lxl = dv.getUint16(x.off + 28, true);
       const dataStart = x.off + 30 + lnl + lxl;
@@ -959,12 +1305,336 @@
     return { data: out, kept: fin.map((x) => x.name.split('/').pop()), dropped: ents.filter((x) => fin.indexOf(x) < 0).map((x) => x.name) };
   }
 
+  // ---------- Akun ganda ----------
+  // Identitas akun = nama (huruf kecil, spasi dirapikan) dan email login. Gmail: titik dan "+tag" diabaikan, googlemail.com = gmail.com.
+  function normIdent(v) {
+    let t = String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!t) return '';
+    const at = t.lastIndexOf('@');
+    if (at > 0) {
+      let loc = t.slice(0, at), dom = t.slice(at + 1);
+      if (dom === 'googlemail.com') dom = 'gmail.com';
+      if (dom === 'gmail.com') loc = loc.split('+')[0].replace(/\./g, '');
+      t = loc + '@' + dom;
+    }
+    return t;
+  }
+  function acctKeys(a) {
+    const out = [];
+    if (!a) return out;
+    for (const v of [a.name, a.email]) { const k = normIdent(v); if (k && out.indexOf(k) < 0) out.push(k); }
+    return out;
+  }
+  // Akun lain (bukan ignoreId) yang berbagi identitas dengan calon; null kalau tidak ada.
+  function findDupAccount(list, cand, ignoreId) {
+    const ks = acctKeys(cand);
+    if (!ks.length) return null;
+    for (const x of list || []) {
+      if (!x || (ignoreId != null && x.id === ignoreId)) continue;
+      const xs = acctKeys(x);
+      if (ks.some((k) => xs.indexOf(k) >= 0)) return x;
+    }
+    return null;
+  }
+  const acctScore = (a) => (a.projects || []).length + (a.notes || []).length + (a.chatUrl ? 2 : 0) + (a.email ? 1 : 0) + (a.check ? 1 : 0);
+  // Gabungkan akun ganda (berbagi nama atau email, termasuk berantai). Yang paling lengkap dipertahankan (id-nya tetap), isi yang kosong diambil dari duplikat.
+  function dedupeAccounts(list) {
+    const arr = (list || []).filter((a) => a && typeof a === 'object');
+    const parent = arr.map((_, i) => i);
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const seen = new Map();
+    arr.forEach((a, i) => {
+      for (const k of acctKeys(a)) {
+        if (seen.has(k)) parent[find(i)] = find(seen.get(k)); else seen.set(k, i);
+      }
+    });
+    const groups = new Map();
+    arr.forEach((a, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(a); });
+    const kept = [], removed = [];
+    for (const g of groups.values()) {
+      let keep = g[0];
+      for (const x of g) if (acctScore(x) > acctScore(keep)) keep = x;
+      for (const x of g) {
+        if (x === keep) continue;
+        for (const f of ['email', 'chatUrl']) if (!keep[f] && x[f]) keep[f] = x[f];
+        const seenP = new Set((keep.projects || []).map((p) => JSON.stringify(p)));
+        for (const p of x.projects || []) { const j = JSON.stringify(p); if (!seenP.has(j)) { seenP.add(j); (keep.projects = keep.projects || []).push(p); } }
+        const seenN = new Set((keep.notes || []).map((p) => JSON.stringify(p)));
+        for (const p of x.notes || []) { const j = JSON.stringify(p); if (!seenN.has(j)) { seenN.add(j); (keep.notes = keep.notes || []).push(p); } }
+        removed.push({ id: x.id, name: x.name, into: keep.id });
+      }
+      kept.push(keep);
+    }
+    kept.sort((a, b) => arr.indexOf(a) - arr.indexOf(b));
+    return { list: kept, removed };
+  }
+
+  // ---------- Form aset Claudex vid: baca zip hasil akhir, daftar kebutuhan aset ----------
+  // Baca daftar entri zip (direktori pusat). Mengembalikan [{name, method, csize, usize, off}]; [] kalau bukan zip.
+  function zipEntries(u8) {
+    const out = [];
+    if (!u8 || u8.length < 22) return out;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) { if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; } }
+    if (e < 0) return out;
+    const n = dv.getUint16(e + 10, true);
+    let p = dv.getUint32(e + 16, true);
+    const td = new TextDecoder('utf-8');
+    for (let k = 0; k < n && p + 46 <= u8.length; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      out.push({
+        name: td.decode(u8.subarray(p + 46, p + 46 + nl)), method: dv.getUint16(p + 10, true),
+        csize: dv.getUint32(p + 20, true), usize: dv.getUint32(p + 24, true), off: dv.getUint32(p + 42, true),
+      });
+      p += 46 + nl + xl + cl;
+    }
+    return out;
+  }
+  // Isi satu entri (Uint8Array). Metode 0 = simpan, 8 = deflate (lewat DecompressionStream).
+  async function zipRead(u8, ent) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const o = ent.off;
+    if (dv.getUint32(o, true) !== 0x04034b50) throw new Error('entri zip rusak');
+    const start = o + 30 + dv.getUint16(o + 26, true) + dv.getUint16(o + 28, true);
+    const raw = u8.subarray(start, start + ent.csize);
+    if (ent.method === 0) return raw;
+    if (ent.method !== 8) throw new Error('metode zip tidak didukung: ' + ent.method);
+    const ds = new DecompressionStream('deflate-raw');
+    const w = ds.writable.getWriter();
+    w.write(raw); w.close();
+    return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+  }
+  const baseName = (n) => String(n || '').split('/').pop();
+  const ASSET_EXT = {
+    model: ['glb', 'gltf', 'vrm', 'pmx'],
+    anim: ['fbx', 'bvh'],
+    audio: ['mp3', 'wav', 'ogg', 'm4a', 'srt', 'vtt'],
+    other: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'ttf', 'otf'],
+  };
+  const ASSET_RE = /[\w\-.()\/\\]+\.(glb|gltf|vrm|pmx|fbx|bvh|mp3|wav|ogg|m4a|srt|vtt|png|jpe?g|webp|mp4|ttf|otf)\b/gi;
+  // Latar tempat (skill shirovideo v2.27): latar1.glb = model lingkungan, latar1_lihat*.png = screenshot bagian yang jadi latar
+  const LATAR_RE = /(^|\/)latar\d*(_lihat\d*)?\.(glb|png|jpe?g|webp)(\.info\.txt)?$/i;
+  const latarText = (files, note) => '\nLATAR TEMPAT dari pemilik proyek: ' + files.join(', ') + '. Salin ke public/env/ dengan nama yang sama, lalu ikuti references/latar.md skill shirovideo (scripts/latar.py): screenshot menunjukkan bagian yang harus jadi latar. File latar .glb dikirim UTUH (bukan versi rangka). Ini mengalahkan batasan "tahap ini HANYA" dan "jangan mengubah hal lain" untuk urusan latar. Sertakan public/env/latar.json, plan/latar/, dan screenshot di zip tahap.' + (note ? '\nCatatan posisi latar: ' + String(note).slice(0, 600) : '');
+  const LATAR_PAKAI_NOTE = 'LATAR MILIK PEMILIK: proyek ini punya model latar di public/env/. Bila public/env/latar.json sudah ada, shot percakapan memakai <LatarSet /> (src/StreetSet.tsx), bukan StreetSet / TalkSet. GLB latar yang tidak ikut zip jangan diminta ulang: aplikasi menaruhnya saat Ekstrak.';
+  function assetGroup(file) {
+    if (LATAR_RE.test(String(file))) return 'latar';
+    const ext = String(file).split('.').pop().toLowerCase();
+    for (const k of Object.keys(ASSET_EXT)) if (ASSET_EXT[k].indexOf(ext) >= 0) return k;
+    return 'other';
+  }
+  // Teks KEBUTUHAN_ASET + README -> {model:[], anim:[], audio:[], other:[]}, tiap butir {file, desc, optional}.
+  // KEBUTUHAN_ASET adalah sumber utama (semua jenis file aset). README hanya menambah file model/animasi/suara yang disebut dalam kalimat
+  // tentang kebutuhan / penempatan aset dan belum ada di zip. Tidak tergantung susunan baris: yang dicari nama file bertitik.
+  function parseAssetNeeds(needsTxt, readmeTxt, zipNames) {
+    const res = { model: [], latar: [], anim: [], audio: [], other: [] };
+    const seen = new Map();
+    const inZip = new Set((zipNames || []).map((n) => baseName(n).toLowerCase()));
+    const add = (file, desc, optional, fromReadme) => {
+      const f = baseName(String(file).replace(/\\/g, '/'));
+      const key = f.toLowerCase();
+      const grp = assetGroup(f);
+      if (fromReadme && (grp === 'other' || inZip.has(key))) return;
+      const cur = seen.get(key);
+      if (cur) { if (!cur.desc && desc) cur.desc = desc; if (!optional) cur.optional = false; return; }
+      const it = { file: f, desc: desc || '', optional: !!optional };
+      seen.set(key, it); res[grp].push(it);
+    };
+    const clean = (line, tok) => String(line)
+      .replace(tok, ' ').replace(/\(\s*(opsional|optional)\s*\)|\[\s*(opsional|optional)\s*\]|\b(opsional|optional)\b/gi, ' ')
+      .replace(/[\[\]()`*_|]/g, ' ').replace(/^[\s\-•·>\d.:)]+/, '').replace(/[\s:=\-–—>→,;]+$/, '').replace(/\s+/g, ' ').trim();
+    const scan = (txt, fromReadme) => {
+      let lines = String(txt || '').split(/\r?\n/);
+      let mode = '';   // '' = wajib | 'opt' = opsional | 'skip' = sudah ada / dibuat otomatis (judul bagian di KEBUTUHAN_ASET)
+      if (!fromReadme) {
+        // Hanya bagian "1. DAFTAR ASET" (bagian lain berisi langkah-langkah yang menyebut nama file lagi). Tanpa judul itu: seluruh teks.
+        const st = lines.findIndex((l) => /^\s*1\.\s+DAFTAR\b/i.test(l));
+        if (st >= 0) {
+          let en = lines.findIndex((l, i) => i > st && /^\s*\d+\.\s+\S/.test(l));
+          if (en < 0) en = lines.length;
+          lines = lines.slice(st + 1, en);
+        }
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (fromReadme && !/(aset|asset|butuh|perlu|wajib|taruh|letak|pasang|simpan|salin|copy|place|put|needs?)/i.test(line)) continue;
+        const toks = line.match(ASSET_RE);
+        if (!toks) {
+          if (!fromReadme && /:\s*$/.test(line)) {
+            if (/\b(opsional|optional)\b/i.test(line)) mode = 'opt';
+            else if (/(sudah ada|dibuat otomatis|otomatis|included|generated)/i.test(line)) mode = 'skip';
+            else mode = '';
+          }
+          continue;
+        }
+        // make_asset_list.py menaruh keterangan di baris BAWAH nama file ("      MODEL 3D: Hypercar"). Baris itu milik file ini,
+        // jadi tidak dibaca lagi sebagai baris aset (mis. "SUBTITLE: Transkripsi narration.mp3" bukan keterangan mp3).
+        let below = '';
+        const nx = !fromReadme && /^\s{4,}(MODEL(?: 3D)?|ANIMASI|AUDIO|SUBTITLE|SUARA|GAMBAR|FONT|VIDEO)\s*:\s*(.+)$/i.exec(lines[i + 1] || '');
+        if (nx) { below = nx[2].replace(/\s*\[TAMBAHAN[^\]]*\]/i, '').trim(); i++; }
+        if (!fromReadme && (mode === 'skip' || /^\s*\[x\]/i.test(line))) continue;
+        const opt = mode === 'opt' || /\b(opsional|optional)\b/i.test(line);
+        for (const t of toks) add(t, toks.length === 1 ? below || clean(line, t) : '', opt, fromReadme);
+      }
+    };
+    scan(needsTxt, false);
+    scan(readmeTxt, true);
+    for (const k of Object.keys(res)) res[k].sort((a, b) => (a.optional - b.optional));
+    return res;
+  }
+  // Peran dan bentuk tiap model: {role, shape, scene}. Sumber: baris keterangan KEBUTUHAN_ASET saja (skill shirovideo menulis "; bentuk: ..."
+  // dari plan/karakter.json di situ sendiri), jadi parsernya tidak terikat ke satu skema karakter.json dan tetap berfungsi walau skill diperbarui.
+  const SLOT_ROLE = { narrator1: 'Narator', narrator2: 'Narator, kostum kedua' };
+  function describeModel(item) {
+    const slot = String(item.file).replace(/\.[^.]+$/, '').toLowerCase();
+    let desc = String(item.desc || '').replace(/^\s*model\s*3d\s*:\s*/i, '');
+    let scene = '';
+    desc = desc.replace(/\(\s*muncul di ([^)]*)\)/i, (_, s) => { scene = s.trim(); return ''; }).replace(/\(\s*wajib[^)]*\)/i, '').trim();
+    let shape = '';
+    desc = desc.replace(/;\s*bentuk\s*:\s*([^;]+)/i, (_, s) => { shape = s.trim(); return ''; });
+    const animal = /;\s*binatang\b/i.test(desc);
+    desc = desc.replace(/;\s*binatang\b.*$/i, '').replace(/\s{2,}/g, ' ').trim();
+    const role = desc || SLOT_ROLE[slot] || 'Peran belum tercatat';
+    if (!shape && animal) shape = 'binatang, berrig dengan animasi jalan';
+    return { role, shape, scene };
+  }
+  // Slot model di form: Narator, Sidechar 1-2, Objek 1-2 (bertambah kalau daftar aset meminta lebih). file = nama yang diminta proyek.
+  const OBJEK_RE = /\b(objek|benda|properti|prop|mobil|motor|kendaraan|hypercar|pesawat|kapal|gedung|bangunan|meja|kursi|statis)\b/i;
+  const stemOf = (n) => baseName(n).replace(/\.info\.txt$/i, '').replace(/\.[^.]+$/, '').toLowerCase();
+  function modelSlots(items) {
+    const slots = [['narator', 'Narator', 'narrator1'], ['sidechar1', 'Sidechar 1', 'sidechar1'], ['sidechar2', 'Sidechar 2', 'sidechar2'], ['objek1', 'Objek 1', 'objek1'], ['objek2', 'Objek 2', 'objek2']]
+      .map(([key, label, stem]) => ({ key, label, file: stem + '.glb', item: null }));
+    const put = (key, label, it) => {
+      let s = slots.find((x) => x.key === key);
+      if (!s) slots.push(s = { key, label, file: '', item: null });
+      s.file = it.file; s.item = it;
+    };
+    const rest = [];
+    let nar = 0;
+    for (const it of items || []) {
+      const stem = stemOf(it.file);
+      const m = /^(sidechar|objek)_?(\d+)$/.exec(stem);
+      if (/^narr?ator/.test(stem) || /^narator\b/i.test(it.role || '')) { nar++; put(nar === 1 ? 'narator' : 'narator' + nar, nar === 1 ? 'Narator' : 'Narator ' + nar, it); }
+      else if (m) put(m[1] + m[2], (m[1] === 'objek' ? 'Objek ' : 'Sidechar ') + m[2], it);
+      else rest.push(it);
+    }
+    for (const it of rest) {
+      const kind = OBJEK_RE.test(`${it.role || ''} ${it.shape || ''} ${stemOf(it.file)}`) ? 'objek' : 'sidechar';
+      let n = 1;
+      while (slots.some((s) => s.key === kind + n && s.item)) n++;
+      put(kind + n, (kind === 'objek' ? 'Objek ' : 'Sidechar ') + n, it);
+    }
+    return slots;
+  }
+  // Keluarga ekstensi: slot boleh diisi ekstensi lain sekeluarga (png/jpg), tetapi narration.mp3 dan narration.srt tetap dua slot
+  const FAMILIES = [['glb', 'gltf', 'vrm', 'pmx'], ['fbx', 'bvh'], ['mp3', 'wav', 'ogg', 'm4a'], ['srt', 'vtt'], ['png', 'jpg', 'jpeg', 'webp'], ['mp4'], ['ttf', 'otf']];
+  const familyOf = (n) => { const e = String(n).split('.').pop().toLowerCase(); return FAMILIES.find((f) => f.indexOf(e) >= 0) || [e]; };
+  const fitsSlot = (slot, name) => familyOf(slot.file) === familyOf(name) && stemOf(slot.file) === stemOf(name);
+  // Semua slot form = persis butir di daftar kebutuhan aset (kecuali latar, yang punya aturan nama sendiri)
+  function assetSlots(groups) {
+    const g = groups || {};
+    const models = modelSlots(g.model || []).filter((s) => s.item).map((s) => Object.assign(s, { group: 'model' }));
+    const rest = [];
+    for (const group of ['anim', 'audio', 'other']) for (const it of g[group] || []) {
+      rest.push({ key: group + ':' + it.file, label: String(it.desc || '').replace(/^\s*(animasi|audio|subtitle|suara|gambar|video|font)\s*[:\-]\s*/i, '').trim() || it.file, file: it.file, item: it, group });
+    }
+    return models.concat(rest);
+  }
+  // Nama simpan file yang masuk ke sebuah slot: nama yang diminta proyek, ekstensi mengikuti file asli
+  const slotFileName = (slot, orig) => baseName(slot.file).replace(/\.[^.]+$/, '') + '.' + String(orig).split('.').pop().toLowerCase();
+  // roles = [{file, label, target, orig}]; files = isi kiriman ini (hanya perannya yang disebut)
+  function roleText(roles, files) {
+    const have = new Set((files || []).map((f) => baseName(f).replace(/\.info\.txt$/i, '').toLowerCase()));
+    const list = (roles || []).filter((r) => have.has(r.file.toLowerCase()));
+    if (!list.length) return '';
+    return '\nPERAN FILE (dipilih pemilik di form, nama file sudah disesuaikan aplikasi):\n' +
+      list.map((r) => `- ${r.file} = ${r.label}${r.orig && r.orig !== r.file ? ` (nama asli: ${r.orig})` : ''}${r.target && r.target !== r.file ? `; proyek meminta ${r.target}` : ''}`).join('\n') +
+      '\nPakai tiap file sesuai peran ini. Nama di zip video harus sama dengan nama yang diminta KEBUTUHAN_ASET / kode proyek: kalau berbeda, pasang dengan nama yang diminta dan catat di aset_peta.json {"nama file terlampir": "public/..."}.';
+  }
+
+  // Cari isi teks yang dibutuhkan form dari zip hasil akhir: KEBUTUHAN_ASET, README, narasi. Tahan galat tiap entri.
+  async function readAssetInfo(u8) {
+    const ents = zipEntries(u8).filter((e) => !/\/$/.test(e.name));
+    const pick = (re, ex) => ents.filter((e) => re.test(baseName(e.name)) && !(ex && ex.test(baseName(e.name)))).sort((a, b) => a.name.split('/').length - b.name.split('/').length || a.name.length - b.name.length);
+    const txt = async (e) => { try { return new TextDecoder('utf-8').decode(await zipRead(u8, e)); } catch (_) { return ''; } };
+    const needsE = pick(/^KEBUTUHAN_ASET.*\.txt$/i)[0];
+    const readmeE = pick(/^README(\.md|\.txt)?$/i)[0];
+    // Teks narasi untuk Fish Audio: narasi_fishaudio > narasi > narration > naskah > script (yang lebih spesifik menang)
+    const narrRank = (n) => { n = baseName(n).toLowerCase(); return /fish/.test(n) ? 0 : /narasi/.test(n) ? 1 : /narrat/.test(n) ? 2 : /naskah/.test(n) ? 3 : 4; };
+    const narrE = pick(/(narasi|narration|naskah|narrat|script).*\.txt$/i, /^(KEBUTUHAN|LANJUT|README)/i).sort((x, y) => narrRank(x.name) - narrRank(y.name))[0];
+    const needs = needsE ? await txt(needsE) : '';
+    const readme = readmeE ? await txt(readmeE) : '';
+    const narr = narrE ? await txt(narrE) : '';
+    const groups = parseAssetNeeds(needs, readme, ents.map((e) => e.name));
+    for (const it of groups.model) Object.assign(it, describeModel(it));
+    return {
+      needs, readme, narrName: narrE ? baseName(narrE.name) : '', narr,
+      needsName: needsE ? baseName(needsE.name) : '', readmeName: readmeE ? baseName(readmeE.name) : '',
+      groups,
+    };
+  }
+  // Tahap aset: tambahan di ujung rencana, melampirkan zip hasil akhir + file aset dari pemilik proyek.
+  const ASSET_NOTE_MAX = 600;
+  function assetStep(index, files, missing, note, n, roles) {
+    const list = files.map((f) => '- ' + f).join('\n');
+    const miss = (missing || []).length ? '\nAset wajib yang belum dikirim (pakai placeholder yang sudah ada, jangan dikarang): ' + missing.join(', ') + '.' : '';
+    const nt = String(note || '').trim().slice(0, ASSET_NOTE_MAX);
+    return {
+      id: 's' + (index + 1),
+      title: `Pasang aset ${n}`,
+      instructions: `PASANG ASET dari pemilik proyek. Selain zip hasil akhir, chat ini melampirkan file aset berikut (nama file asli, jangan diganti):\n${list}${miss}\n` +
+        'Pasang tiap file ke lokasi yang dibaca proyek sesuai KEBUTUHAN_ASET dan README di dalam zip (public/models, public/animations, public/audio, dst.). Gunakan skrip skill bila ada (mis. pasang_aset / build_project.py). ' +
+        'Perbarui daftar KEBUTUHAN_ASET (aset yang sudah terpasang dicentang; yang masih kurang tetap ditulis) dan sinkronkan timing / subtitle bila narasi atau srt baru terpasang. Jangan mengubah hal lain.' +
+        roleText(roles, files) +
+        (nt ? `\nCatatan pemilik proyek: ${nt}` : ''),
+      zip: stageName(index),
+      revision: true,
+      assets: files.slice(),
+    };
+  }
+
+  // ---------- Lama unggah per MB ----------
+  // rows = baris log satu sesi kirim. Lama = jumlah semua tahap unggah (pasang, sebelum dan sesudah kirim). Gagal / macet = bukan sampel.
+  const UPLOAD_SAMPLES_MAX = 100;
+  function uploadSample(rows) {
+    const files = rows.filter((r) => r.ev === 'lampiran').pop();
+    const mb = files ? (files.files || []).reduce((n, f) => n + (Number(f.mb) || 0), 0) : 0;
+    const ends = rows.filter((r) => r.ev === 'unggah-selesai' && r.hasil !== 'sesi selesai');
+    if (!mb || !ends.length || !rows.some((r) => r.ev === 'terkirim') || ends.some((r) => !/^(terpasang|selesai)$/.test(r.hasil))) return null;
+    return { mb: Math.round(mb * 10) / 10, detik: ends.reduce((n, r) => n + (r.detik || 0), 0) };
+  }
+  function uploadRate(samples) {
+    const list = samples || [];
+    const mb = list.reduce((n, x) => n + x.mb, 0);
+    return mb ? { perMb: list.reduce((n, x) => n + x.detik, 0) / mb, n: list.length } : null;
+  }
+  // Keadaan unggahan terakhir di log: { mb, jalan, detik }
+  function uploadNow(rows, now) {
+    let i = rows.length - 1;
+    while (i >= 0 && rows[i].ev !== 'lampiran') i--;
+    if (i < 0) return null;
+    const after = rows.slice(i);
+    const mb = (after[0].files || []).reduce((n, f) => n + (Number(f.mb) || 0), 0);
+    let detik = 0, open = 0;
+    for (const r of after) {
+      if (r.ev === 'unggah-mulai') open = r.t;
+      else if (r.ev === 'unggah-selesai' && r.hasil !== 'sesi selesai') { detik += r.detik || 0; open = 0; }
+    }
+    const over = after.some((r) => r.ev === 'result');
+    if (open && !over) detik += Math.max(0, Math.round((now - open) / 1000));
+    return { mb, detik, jalan: !over && (!!open || !after.some((r) => r.ev === 'terkirim')) };
+  }
+
   const api = {
-    TYPES, typeInfo, needsPremium, isBaseType, FREE_LIMITS, limitsFor, attachRe, attachLimit, isAttach, DOC_FORM_DEFAULT, normDocForm, parseMargin, buildDocBrief,
-    skillNameFromFile, skillVersionFromFile, cmpVersion, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
+    uploadSample, uploadRate, uploadNow, UPLOAD_SAMPLES_MAX,
+    ILLUS_RE, ILLUS_MIN_VIDEO, isIllusStep, illusVideos, illusText, LATAR_RE, latarText, renumber, shiroAddDirector, SHIRO_DIRECTOR_TITLE, addGateStep, installStep, zipEntries, zipRead, parseAssetNeeds, readAssetInfo, modelSlots, assetSlots, fitsSlot, familyOf, slotFileName, roleText, assetStep, assetGroup,
+    normIdent, acctKeys, findDupAccount, dedupeAccounts,
+    TYPES, typeInfo, needsPremium, isBaseType, canRevise, revisionStep, REVISION_MAX, FREE_LIMITS, limitsFor, attachRe, attachLimit, isAttach, DOC_FORM_DEFAULT, normDocForm, parseMargin, buildDocBrief,
+    skillNameFromFile, skillVersionFromFile, skillVersionFromBytes, skillMetaFromBytes, parseSkillFrontmatter, cmpVersion, skillDecide, skillVerdict, SHIRO_MAX_ATTACH, SHIRO_MAX_SESSIONS, SHIRO_RESUME_MSG, classifyOutput, pickOutputs, parseHandoff, shiroPlan, shiroUpgrade, shiroSplitBuild, shiroAddScan, SHIRO_SCAN_TITLE, SHIRO_GROUPS, SHIRO_BUILD_TITLE, SHIRO_IDLE_MAX, SHIRO_SESSION_MS, shiroStartPrompt, shiroResumePrompt, shiroProgressText, shiroHint,
     timerTick, timerView, fmtDur, timeLines,
     safePath, safeName, extractBlocks, extractFiles, extractState, parsePlan, applySplit, buildPlanPrompt, buildSplitPrompt, buildStepPrompt,
-    buildProgress, finalDocRe, slimZip, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, hasTambahan, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
+    buildProgress, finalDocRe, slimZip, assetBatches, assetBatchStep, addAssetBatches, ASSET_BATCH_BYTES, UPLOAD_LIMIT_BYTES, LATAR_PAKAI_NOTE, packBySize, manyGlb, MODEL_FILE_RE, MODEL_BIN_RE, MODEL_SKIP_NOTE, pickAccount, measure, budgetHint, shouldStopStage, retryHint, STAGE_TRIES, isFormatBrief, hasTambahan, stageName, clampSteps, MODEL_RULES, MAX_STEPS, MAX_ATTACH,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RelayCore = api;
